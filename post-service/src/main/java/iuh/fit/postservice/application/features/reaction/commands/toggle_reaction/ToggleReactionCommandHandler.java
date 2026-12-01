@@ -3,6 +3,7 @@ package iuh.fit.postservice.application.features.reaction.commands.toggle_reacti
 import iuh.fit.commonframework.application.exception.BusinessException;
 import iuh.fit.postservice.application.exception.PostServiceErrorCode;
 import iuh.fit.postservice.application.mapper.ReactionFeatureMapper;
+import iuh.fit.postservice.infrastructure.realtime.PostRealtimePublisher;
 import iuh.fit.postservice.application.service.PostVisibilityService;
 import iuh.fit.postservice.application.service.ReputationGuard;
 import iuh.fit.postservice.domain.entities.Post;
@@ -36,6 +37,7 @@ public class ToggleReactionCommandHandler {
     KafkaTemplate<String, Object> kafkaTemplate;
     ReputationGuard reputationGuard;
     PostVisibilityService postVisibilityService;
+    PostRealtimePublisher realtimePublisher;
 
     @Transactional
     @CacheEvict(cacheNames = {"post-feed-v2", "post-user-feed-v2", "post-detail-v2"}, allEntries = true)
@@ -71,6 +73,14 @@ public class ToggleReactionCommandHandler {
         long totalReactions = reactionRepository.countByPostId(command.getPostId());
         post.setLikeCount(totalReactions);
         postRepository.save(post);
+
+        // Thời gian thực: số cảm xúc mới tới mọi người đang xem bài (qua Redis, phát sau khi commit)
+        java.util.Map<String, Object> realtimeEvent = new java.util.LinkedHashMap<>();
+        realtimeEvent.put("event", "REACTION_CHANGED");
+        realtimeEvent.put("postId", post.getId().toString());
+        realtimeEvent.put("authorId", command.getUserId().toString());
+        realtimeEvent.put("likesCount", totalReactions);
+        realtimePublisher.publishAfterCommit(PostRealtimePublisher.COMMENT_CHANNEL, realtimeEvent);
 
         if (activeType != null && post.getAuthorId() != null && !post.getAuthorId().equals(command.getUserId())) {
             try {

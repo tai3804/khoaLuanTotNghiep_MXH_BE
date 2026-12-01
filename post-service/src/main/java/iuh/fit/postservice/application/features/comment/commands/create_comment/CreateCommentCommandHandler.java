@@ -13,6 +13,7 @@ import iuh.fit.postservice.domain.enums.PostStatus;
 import iuh.fit.postservice.infrastructure.client.media.MediaClient;
 import iuh.fit.postservice.infrastructure.client.media.dto.MediaClientResponse;
 import iuh.fit.postservice.infrastructure.persistence.repository.CommentRepository;
+import iuh.fit.postservice.infrastructure.realtime.PostRealtimePublisher;
 import iuh.fit.postservice.infrastructure.persistence.repository.PostRepository;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -42,6 +44,7 @@ public class CreateCommentCommandHandler {
     KafkaTemplate<String, Object> kafkaTemplate;
     ReputationGuard reputationGuard;
     PostVisibilityService postVisibilityService;
+    PostRealtimePublisher realtimePublisher;
 
     @Transactional
     @CacheEvict(cacheNames = {"post-feed-v2", "post-user-feed-v2", "post-detail-v2"}, allEntries = true)
@@ -98,6 +101,19 @@ public class CreateCommentCommandHandler {
         post.setCommentCount(realCommentCount);
         post.setLastActivityAt(java.time.LocalDateTime.now());
         postRepository.save(post);
+
+        // Thời gian thực: phát qua Redis sau khi commit để mọi người đang xem bài/phòng live thấy ngay
+        Map<String, Object> realtimeEvent = new LinkedHashMap<>();
+        realtimeEvent.put("event", "COMMENT_CREATED");
+        realtimeEvent.put("postId", post.getId().toString());
+        realtimeEvent.put("commentId", savedComment.getId().toString());
+        realtimeEvent.put("parentCommentId", parent != null ? parent.getId().toString() : null);
+        realtimeEvent.put("authorId", command.getAuthorId().toString());
+        realtimeEvent.put("content", savedComment.getContent());
+        realtimeEvent.put("mediaUrl", mediaUrl);
+        realtimeEvent.put("createdAt", savedComment.getCreatedAt() != null ? savedComment.getCreatedAt().toString() : java.time.LocalDateTime.now().toString());
+        realtimeEvent.put("commentCount", realCommentCount);
+        realtimePublisher.publishAfterCommit(PostRealtimePublisher.COMMENT_CHANNEL, realtimeEvent);
 
         try {
             String snippet = command.getContent();

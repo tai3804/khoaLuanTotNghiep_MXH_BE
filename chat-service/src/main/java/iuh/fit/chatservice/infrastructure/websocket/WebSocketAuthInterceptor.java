@@ -24,6 +24,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.stereotype.Component;
 
 import java.security.Principal;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.UUID;
 
@@ -164,8 +166,23 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
         if (jwt == null) {
             throw new MessageDeliveryException("Unauthorized STOMP frame: authentication required");
         }
-        validateJwt(jwt);
+        validateSessionJwt(jwt);
         return jwt;
+    }
+
+    /**
+     * Khung SEND/SUBSCRIBE trên phiên STOMP đã xác thực lúc CONNECT. Hạn của access token chỉ ép ở CONNECT (bộ giải mã JWT);
+     * phiên WebSocket sống lâu hơn token (15 phút) nên nếu khung nào cũng đòi token còn hạn thì sau 15 phút mọi lần gửi tín hiệu,
+     * bình luận live hay đăng ký phòng mới đều bị từ chối. Phiên chỉ bị cắt khi token bị thu hồi hoặc quá cũ hơn 6 giờ sau hạn.
+     */
+    private void validateSessionJwt(Jwt jwt) {
+        Instant expiresAt = jwt.getExpiresAt();
+        if (expiresAt == null || expiresAt.plus(Duration.ofHours(6)).isBefore(Instant.now())) {
+            throw new MessageDeliveryException("Unauthorized STOMP frame: session too old, reconnect with a fresh token");
+        }
+        if (jwtUtil.isTokenRevoked(jwt, redisCacheService)) {
+            throw new MessageDeliveryException("Unauthorized STOMP frame: token has been revoked");
+        }
     }
 
     private void validateJwt(Jwt jwt) {
