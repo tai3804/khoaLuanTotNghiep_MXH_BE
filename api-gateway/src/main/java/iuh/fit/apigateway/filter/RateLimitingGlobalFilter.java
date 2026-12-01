@@ -113,8 +113,9 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        String path = request.getURI().getRawPath();
-        if (path == null) {
+        // Chuẩn hoá để biến thể "//api/v1/auth/login", "/api/v1/./auth/login", "%61uth" không lọt vào nhóm giới hạn "general" (300)
+        String path = iuh.fit.apigateway.config.GatewayPaths.canonical(request.getURI().getRawPath());
+        if (path.isEmpty()) {
             return chain.filter(exchange);
         }
 
@@ -198,6 +199,9 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
         if (path.startsWith("/api/v1/auth/login")
                 || path.startsWith("/api/v1/auth/register")
                 || path.startsWith("/api/v1/auth/forgot-password")
+                // Đường thật của quên/đặt lại mật khẩu là /auth/password/{forgot,reset}; trước đây rơi vào nhóm general (300 lần)
+                // nên không chặn được việc spam email OTP hay đoán mã đặt lại
+                || path.startsWith("/api/v1/auth/password")
                 || path.startsWith("/api/v1/auth/mfa")) {
             return new BucketConfig("auth", authCapacity, authRefillSeconds);
         }

@@ -244,6 +244,13 @@ public class PostController {
     public ResponseEntity<ApiResponse<List<PostResponse>>> getRelatedPosts(
             @PathVariable("postId") UUID postId,
             @RequestParam(value = "limit", defaultValue = "5") int limit) {
+        // Chỉ người xem được bài gốc mới được hỏi "bài liên quan": nếu không, người lạ suy ra được nội dung bài riêng tư/bài bạn bè
+        // từ các bài công khai tương tự được trả về (kết quả đã lọc quyền xem nhưng bài gốc thì chưa).
+        Post relatedSource = postRepository.findByIdAndDeletedFalse(postId)
+                .orElseThrow(() -> new BusinessException(PostServiceErrorCode.POST_NOT_FOUND));
+        if (!postVisibilityService.canView(relatedSource, getOptionalCurrentUserId())) {
+            throw new BusinessException(PostServiceErrorCode.POST_NOT_FOUND);
+        }
         List<PostEmbeddingService.PostVectorMatch> matches = postEmbeddingService.findRelatedPosts(postId, limit, 0.40);
         if (matches == null || matches.isEmpty()) {
             return ResponseEntity.ok(ApiResponse.success(List.of(), "No related posts found"));

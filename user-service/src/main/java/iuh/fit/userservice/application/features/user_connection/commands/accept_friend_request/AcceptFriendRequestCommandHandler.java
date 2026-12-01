@@ -81,35 +81,28 @@ public class AcceptFriendRequestCommandHandler {
 
         UUID finalRequesterId = resolvedRequesterId;
 
-        // 4. If connection doesn't exist, create an accepted friend connection
-        if (friendConn == null) {
-            log.info("No prior friend connection found between {} and {}. Creating new ACCEPTED friend connection.",
-                    resolvedRequesterId, resolvedUserId);
-            friendConn = userConnectionApplicationMapper.toEntity(
-                    resolvedRequesterId, resolvedUserId, ConnectionType.FRIEND, ConnectionStatus.ACCEPTED
-            );
+        // 4. Chỉ NGƯỜI NHẬN của một lời mời kết bạn đang chờ mới được chấp nhận. Trước đây: (a) không có lời mời nào thì vẫn tạo
+        // ngay kết nối ACCEPTED (người lạ tự thành bạn của bất kỳ ai rồi đọc được bài "chỉ bạn bè", kể cả với mã người dùng
+        // không tồn tại); (b) chính người GỬI lời mời cũng tự chấp nhận được; (c) tra theo khoá chính có thể trúng kết nối của người khác.
+        if (friendConn == null || friendConn.getType() != ConnectionType.FRIEND) {
+            throw new BusinessException(UserServiceErrorCode.CONNECTION_NOT_FOUND);
+        }
+        boolean isTarget = friendConn.getTargetId().equals(resolvedUserId) || friendConn.getTargetId().equals(rawUserId);
+        boolean isRequester = friendConn.getRequesterId().equals(resolvedUserId) || friendConn.getRequesterId().equals(rawUserId);
+        if (!isTarget && !isRequester) {
+            throw new BusinessException(UserServiceErrorCode.FORBIDDEN);
+        }
+
+        finalRequesterId = isTarget ? friendConn.getRequesterId() : friendConn.getTargetId();
+
+        if (friendConn.getStatus() == ConnectionStatus.ACCEPTED) {
+            log.info("Friend connection between {} and {} is already ACCEPTED.", finalRequesterId, resolvedUserId);
+        } else if (friendConn.getStatus() == ConnectionStatus.PENDING && isTarget) {
+            friendConn.setStatus(ConnectionStatus.ACCEPTED);
             userConnectionRepository.save(friendConn);
         } else {
-            // Check authorization: current user must be one of the participants
-            boolean isParticipant = friendConn.getTargetId().equals(resolvedUserId)
-                    || friendConn.getRequesterId().equals(resolvedUserId)
-                    || friendConn.getTargetId().equals(rawUserId)
-                    || friendConn.getRequesterId().equals(rawUserId);
-
-            if (!isParticipant) {
-                throw new BusinessException(UserServiceErrorCode.FORBIDDEN);
-            }
-
-            finalRequesterId = (friendConn.getRequesterId().equals(resolvedUserId) || friendConn.getRequesterId().equals(rawUserId))
-                    ? friendConn.getTargetId()
-                    : friendConn.getRequesterId();
-
-            if (friendConn.getStatus() == ConnectionStatus.ACCEPTED) {
-                log.info("Friend connection between {} and {} is already ACCEPTED.", finalRequesterId, resolvedUserId);
-            } else {
-                friendConn.setStatus(ConnectionStatus.ACCEPTED);
-                userConnectionRepository.save(friendConn);
-            }
+            // Người gửi tự chấp nhận lời mời của mình, hoặc lời mời đã bị từ chối/chặn
+            throw new BusinessException(isTarget ? UserServiceErrorCode.INVALID_REQUEST : UserServiceErrorCode.FORBIDDEN);
         }
 
         finalRequesterId = resolveUserId(finalRequesterId);

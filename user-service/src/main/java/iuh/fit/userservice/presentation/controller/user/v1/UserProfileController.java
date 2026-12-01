@@ -1,5 +1,6 @@
 package iuh.fit.userservice.presentation.controller.user.v1;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import iuh.fit.commonframework.application.dto.ApiResponse;
 import iuh.fit.commonframework.application.dto.PagedResponse;
 import iuh.fit.commonframework.application.exception.BusinessException;
@@ -73,6 +74,9 @@ public class UserProfileController {
     JwtUtil jwtUtil;
     UserEmbeddingService userEmbeddingService;
 
+    // Mỗi hồ sơ/nhóm thiếu vector tốn một lần gọi Gemini (tối đa `limit` lần mỗi request): chỉ quản trị viên được kích hoạt
+    // (bản của post-service đã ADMIN-only; trước đây ai đăng nhập cũng gọi được).
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/embeddings/backfill")
     @Operation(summary = "Backfill embeddings for users", description = "Generates and saves embeddings for user profiles", security = @SecurityRequirement(name = "bearerAuth"))
     public ResponseEntity<ApiResponse<Map<String, Object>>> backfillEmbeddings(
