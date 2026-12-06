@@ -22,7 +22,7 @@ public enum AuthErrorCode implements BaseError {
     INVALID_OTP(400, "Mã OTP không hợp lệ hoặc đã hết hạn", 400),
     TOO_MANY_ATTEMPTS(429, "Bạn đã nhập sai quá số lần cho phép, vui lòng yêu cầu mã mới", 429),
     TOO_MANY_LOGIN_ATTEMPTS(429, "Tài khoản tạm thời bị khóa 15 phút do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau.", 429),
-    OTP_REQUEST_COOLDOWN(429, "Vui lòng chờ ít nhất 60 giây trước khi yêu cầu gửi lại mã OTP mới.", 429),
+    OTP_REQUEST_COOLDOWN(429, "Bạn đã yêu cầu mã OTP quá nhiều lần, vui lòng chờ 30 giây rồi thử lại.", 429),
     REGISTRATION_SESSION_INVALID(400, "Phiên xác thực email đăng ký không hợp lệ hoặc đã hết hạn", 400),
     SERVICE_UNAVAILABLE(503, "Dịch vụ xác thực tạm thời gián đoạn, vui lòng thử lại sau", 503),
     INVALID_MFA_TYPE(400, "Phương thức xác thực 2 bước không hợp lệ", 400),

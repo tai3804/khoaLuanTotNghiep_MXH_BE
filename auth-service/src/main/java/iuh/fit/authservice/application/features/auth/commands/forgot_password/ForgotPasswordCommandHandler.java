@@ -1,6 +1,7 @@
 package iuh.fit.authservice.application.features.auth.commands.forgot_password;
 
 import iuh.fit.authservice.application.exception.AuthErrorCode;
+import iuh.fit.authservice.application.service.OtpSendThrottle;
 import iuh.fit.authservice.domain.entities.User;
 import iuh.fit.authservice.domain.repository.UserRepository;
 import iuh.fit.commonframework.application.exception.BusinessException;
@@ -9,13 +10,10 @@ import iuh.fit.commonframework.infrastructure.security.OtpUtil;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
-import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.Map;
 
 @Slf4j
@@ -28,10 +26,7 @@ public class ForgotPasswordCommandHandler {
     RedisCacheService redisCacheService;
     OtpUtil otpUtil;
     KafkaTemplate<String, Object> kafkaTemplate;
-
-    @NonFinal
-    @Value("${AUTH_OTP_COOLDOWN_SECONDS:60}")
-    int otpCooldownSeconds;
+    OtpSendThrottle otpSendThrottle;
 
     public void handle(ForgotPasswordCommand command) {
         String emailInput = command.getEmail() != null ? command.getEmail().trim().toLowerCase() : "";
@@ -40,16 +35,7 @@ public class ForgotPasswordCommandHandler {
 
         String normalizedEmail = user.getEmail().trim().toLowerCase();
 
-        String cooldownKey = "password_reset_cooldown:" + normalizedEmail;
-        try {
-            if (redisCacheService.hasKey(cooldownKey)) {
-                throw new BusinessException(AuthErrorCode.OTP_REQUEST_COOLDOWN);
-            }
-        } catch (BusinessException be) {
-            throw be;
-        } catch (Exception e) {
-            log.warn("Redis check reset cooldown error: {}", e.getMessage());
-        }
+        otpSendThrottle.check("password_reset", normalizedEmail);
 
         String otp = otpUtil.generateOtp();
         String redisKey = "password_reset:" + normalizedEmail;
@@ -58,7 +44,7 @@ public class ForgotPasswordCommandHandler {
         try {
             redisCacheService.set(redisKey, otp, otpUtil.getResetPasswordTtl());
             redisCacheService.delete(attemptsKey);
-            redisCacheService.set(cooldownKey, "1", Duration.ofSeconds(otpCooldownSeconds > 0 ? otpCooldownSeconds : 60));
+            otpSendThrottle.record("password_reset", normalizedEmail);
         } catch (Exception e) {
             log.error("Failed to store password reset OTP in Redis: {}", e.getMessage());
             throw new BusinessException(AuthErrorCode.SERVICE_UNAVAILABLE);

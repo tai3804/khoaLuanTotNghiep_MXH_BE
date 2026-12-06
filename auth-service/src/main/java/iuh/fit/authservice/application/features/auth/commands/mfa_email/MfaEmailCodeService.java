@@ -32,7 +32,7 @@ public class MfaEmailCodeService {
     public static final String ENABLE_KEY = "mfa_email_enable_otp:";
     public static final String DISABLE_KEY = "mfa_disable_otp:";
     private static final String COOLDOWN_KEY = "mfa_email_cooldown:";
-    private static final Duration COOLDOWN = Duration.ofSeconds(60);
+    private static final Duration COOLDOWN = Duration.ofSeconds(30);
 
     UserRepository userRepository;
     RedisCacheService redisCacheService;
