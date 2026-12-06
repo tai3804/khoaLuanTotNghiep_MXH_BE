@@ -57,6 +57,7 @@ public class SecurityConfig {
                         "/api/v1/auth/password/forgot",
                         "/api/v1/auth/password/reset",
                         "/api/v1/auth/mfa/verify",
+                        "/api/v1/auth/mfa/resend",
                         "/v3/api-docs/**",
                         "/swagger-ui/**",
                         "/swagger-ui.html",

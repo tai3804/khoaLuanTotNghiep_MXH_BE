@@ -80,6 +80,18 @@ public interface PostRepository extends BaseJpaRepository<Post, UUID> {
     /** Bài của chính tác giả trong nhóm đang chờ duyệt (để họ thấy bài của mình chưa được hiển thị). */
     List<Post> findByGroupIdAndAuthorIdAndStatusAndDeletedFalseOrderByCreatedAtDesc(UUID groupId, UUID authorId, PostStatus status);
 
+    /**
+     * Nhánh từ khoá của tìm kiếm: các bài đăng có nội dung (đã bỏ dấu tiếng Việt, chữ thường) chứa ít nhất một mẫu trong
+     * {@code patterns} (các mẫu LIKE, ngăn cách bằng dấu phẩy, ví dụ {@code %khoa%,%luan%}). Bỏ dấu bằng {@code translate}
+     * nên không cần extension {@code unaccent}. Chỉ lấy ứng viên; Java sẽ chấm lại mức khớp cụm.
+     */
+    @Query(value = "SELECT p.id FROM posts p WHERE COALESCE(p.is_deleted, false) = false AND COALESCE(p.is_archived, false) = false "
+            + "AND p.status = 'PUBLISHED' AND p.content IS NOT NULL "
+            + "AND translate(lower(p.content), 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ', 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd') "
+            + "LIKE ANY (string_to_array(CAST(:patterns AS text), ',')) ORDER BY p.created_at DESC LIMIT :limit",
+            nativeQuery = true)
+    List<UUID> findLexicalCandidateIds(@Param("patterns") String patterns, @Param("limit") int limit);
+
     /** Nhóm bị xóa thì mọi bài của nhóm cũng bị gỡ (không còn nơi nào để hiển thị). */
     /**
      * Mã các bài đã đăng gần đây của một tập tác giả (bạn bè, người đang theo dõi, chính mình), mới nhất trước.

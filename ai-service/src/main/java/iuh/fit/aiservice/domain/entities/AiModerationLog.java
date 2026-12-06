@@ -6,6 +6,7 @@ import lombok.*;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.SuperBuilder;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
@@ -59,4 +60,11 @@ public class AiModerationLog extends BaseEntity {
     @Column(name = "is_fallback", nullable = false)
     @Builder.Default
     boolean isFallback = false;
+
+    /** Quản trị viên đã hoàn tác quyết định của AI (khôi phục bài): thời điểm và người thực hiện. */
+    @Column(name = "overridden_at")
+    LocalDateTime overriddenAt;
+
+    @Column(name = "overridden_by", length = 100)
+    String overriddenBy;
 }

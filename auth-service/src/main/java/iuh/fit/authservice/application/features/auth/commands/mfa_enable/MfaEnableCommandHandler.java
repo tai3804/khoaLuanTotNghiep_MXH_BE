@@ -1,6 +1,7 @@
 package iuh.fit.authservice.application.features.auth.commands.mfa_enable;
 
 import iuh.fit.authservice.application.exception.AuthErrorCode;
+import iuh.fit.authservice.application.features.auth.commands.mfa_email.MfaEmailCodeService;
 import iuh.fit.authservice.domain.entities.User;
 import iuh.fit.authservice.domain.enums.MfaType;
 import iuh.fit.authservice.domain.repository.UserRepository;
@@ -64,6 +65,21 @@ public class MfaEnableCommandHandler {
                 redisCacheService.delete("mfa_setup_secret:" + user.getId());
             } catch (Exception ignored) {}
         } else if (MfaType.EMAIL == mfaType) {
+            String key = MfaEmailCodeService.ENABLE_KEY + user.getId();
+            String stored = null;
+            try {
+                stored = redisCacheService.get(key, String.class);
+            } catch (Exception e) {
+                log.warn("Failed to read email MFA code from Redis: {}", e.getMessage());
+            }
+            String provided = command.getOtpCode() != null ? command.getOtpCode().trim() : "";
+            if (stored == null || !stored.equals(provided)) {
+                throw new BusinessException(AuthErrorCode.INVALID_OTP);
+            }
+            try {
+                redisCacheService.delete(key);
+            } catch (Exception ignored) {}
+            user.setMfaSecret(null);
             user.setMfaEnabled(true);
             user.setMfaType(MfaType.EMAIL);
             userRepository.save(user);

@@ -1,6 +1,7 @@
 package iuh.fit.notificationservice.application.features.notification.commands.create_notification;
 
 import iuh.fit.notificationservice.domain.entities.Notification;
+import iuh.fit.notificationservice.domain.enums.NotificationType;
 import iuh.fit.notificationservice.domain.repositories.NotificationRepository;
 import iuh.fit.notificationservice.domain.repositories.NotificationSettingRepository;
 import iuh.fit.notificationservice.infrastructure.firebase.FcmPushNotificationService;
@@ -66,7 +67,7 @@ public class CreateNotificationHandler {
 
         // UC-NO06: Realtime WebSocket push
         try {
-            long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(saved.getRecipientId());
+            long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalseAndTypeNot(saved.getRecipientId(), NotificationType.NEW_MESSAGE);
             messagingTemplate.convertAndSend("/topic/notifications." + saved.getRecipientId(), (Object) saved);
             messagingTemplate.convertAndSend("/topic/notifications.count." + saved.getRecipientId(), (Object) Map.of("unreadCount", unreadCount));
 

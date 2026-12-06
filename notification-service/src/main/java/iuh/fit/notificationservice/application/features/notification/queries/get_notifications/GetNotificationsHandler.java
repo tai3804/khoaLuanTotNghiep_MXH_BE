@@ -27,8 +27,8 @@ public class GetNotificationsHandler {
         int size = query.getFilter() != null ? query.getFilter().getSize() : 20;
 
         Pageable pageable = PageRequest.of(page, size);
-        Page<Notification> notificationPage = notificationRepository.findByRecipientIdOrderByCreatedAtDesc(
-                query.getRecipientId(), pageable
+        Page<Notification> notificationPage = notificationRepository.findByRecipientIdAndTypeNotOrderByCreatedAtDesc(
+                query.getRecipientId(), iuh.fit.notificationservice.domain.enums.NotificationType.NEW_MESSAGE, pageable
         );
 
         return featureMapper.toPagedResult(notificationPage);

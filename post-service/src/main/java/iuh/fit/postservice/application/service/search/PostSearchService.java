@@ -23,12 +23,18 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -37,12 +43,12 @@ import java.util.stream.Collectors;
  *
  * <ol>
  *   <li><b>Hiểu truy vấn</b> ({@link SearchTextAnalyzer}): cụm có dấu / không dấu, hashtag.</li>
- *   <li><b>Truy xuất ứng viên song song</b>:
+ *   <li><b>Truy xuất ứng viên song song</b> (3 nhánh độc lập, chạy đồng thời rồi mới hợp nhất):
  *     <ul>
  *       <li>A. Embedding ANN toàn cục, pgvector HNSW cosine (Embedding-based Retrieval);</li>
  *       <li>B. Nhánh đồ thị xã hội: cosine <i>chính xác</i> trên các bài gần đây của bạn bè/người theo dõi/chính mình, để bài
  *           của người quen không bị chìm khi có quá nhiều bài công khai gần nghĩa hơn một chút;</li>
- *       <li>C. Hashtag trong truy vấn (khớp chính xác qua bảng hashtag).</li>
+ *       <li>C. Khớp chính xác: bài gắn đúng hashtag trong truy vấn (bảng hashtag) và bài chứa từ/cụm từ của truy vấn.</li>
  *     </ul></li>
  *   <li><b>Trộn và cắt (L1)</b>: Reciprocal Rank Fusion ({@link RankFusion}) giữ {@value #FUSED_CUT} ứng viên.</li>
  *   <li><b>Xếp hạng (L2)</b>: ngữ nghĩa (z-score theo phân phối nền của chính truy vấn) + cụm khớp + hashtag, điều chỉnh bởi
@@ -62,9 +68,33 @@ public class PostSearchService {
     static final int SOCIAL_LIMIT = 100;
     static final int SOCIAL_POOL = 300;
     static final int SOCIAL_WINDOW_DAYS = 90;
+    /** Số bài tối đa lấy cho mỗi hashtag trong truy vấn. */
     static final int HASHTAG_LIMIT = 50;
+    static final int LEXICAL_POOL = 300;
+    /** Số bài tối đa của nhánh khớp chính xác (hashtag + từ khoá cộng lại). */
+    static final int EXACT_LIMIT = 100;
+    /** Điểm cộng cho bài gắn đúng hashtag, để bài vừa khớp hashtag vừa khớp chữ đứng trước. */
+    static final double HASHTAG_RETRIEVAL_SCORE = 1.0;
     static final int FUSED_CUT = 120;
     static final int RESULT_CAP = 200;
+
+    private static final AtomicInteger RETRIEVAL_SEQ = new AtomicInteger();
+
+    /**
+     * Luồng chạy các nhánh truy xuất song song. Nhỏ và cố định (đúng bằng số nhánh) vì mỗi nhánh chủ yếu chờ cơ sở dữ liệu mà
+     * kết nối Hikari rất ít: nhiều luồng hơn chỉ xếp hàng chờ kết nối. Hàng đợi đầy thì chính luồng gọi chạy luôn (không bỏ nhánh).
+     */
+    private static final ThreadPoolExecutor RETRIEVAL_POOL = createRetrievalPool();
+
+    private static ThreadPoolExecutor createRetrievalPool() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(3, 3, 60, TimeUnit.SECONDS, new LinkedBlockingQueue<>(100), r -> {
+            Thread t = new Thread(r, "search-retrieval-" + RETRIEVAL_SEQ.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        }, new ThreadPoolExecutor.CallerRunsPolicy());
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
 
     private final PostEmbeddingService postEmbeddingService;
     private final PostRepository postRepository;
@@ -117,20 +147,22 @@ public class PostSearchService {
         if (viewerId != null) feedRankingService.loadSocialGraph(friendIds, followingIds);
 
         // --- Truy xuất ứng viên (L0) ---
-        List<UUID> global = List.of();
-        List<UUID> social = List.of();
-        if (hasVector) {
-            global = postEmbeddingService.searchSimilar(queryVector, VECTOR_LIMIT, 0.0).stream()
-                    .filter(m -> baseline.zScore(m.similarity()) >= SearchScorer.Z_CANDIDATE)
-                    .map(PostEmbeddingService.PostVectorMatch::postId).toList();
-            if (viewerId != null) {
-                social = socialCandidates(queryVector, baseline, friendIds, followingIds, viewerId);
-            }
-        }
-        List<UUID> hashtag = hashtagCandidates(query);
+        // Ba nhánh độc lập nên chạy đồng thời; tổng thời gian ≈ nhánh chậm nhất thay vì tổng ba nhánh.
+        CompletableFuture<List<UUID>> globalTask = hasVector
+                ? CompletableFuture.supplyAsync(() -> globalCandidates(queryVector, baseline), RETRIEVAL_POOL)
+                : CompletableFuture.completedFuture(List.<UUID>of());
+        CompletableFuture<List<UUID>> socialTask = hasVector && viewerId != null
+                ? CompletableFuture.supplyAsync(
+                        () -> socialCandidates(queryVector, baseline, friendIds, followingIds, viewerId), RETRIEVAL_POOL)
+                : CompletableFuture.completedFuture(List.<UUID>of());
+        CompletableFuture<List<UUID>> exactTask = CompletableFuture.supplyAsync(() -> exactCandidates(query), RETRIEVAL_POOL);
+
+        List<UUID> global = globalTask.join();
+        List<UUID> social = socialTask.join();
+        List<UUID> exact = exactTask.join();
 
         // --- Trộn + cắt (L1) ---
-        Map<UUID, Double> fused = RankFusion.reciprocalRank(List.of(global, social, hashtag));
+        Map<UUID, Double> fused = RankFusion.reciprocalRank(List.of(global, social, exact));
         if (fused.isEmpty()) return Collected.empty(queryVector);
         List<UUID> candidateIds = fused.entrySet().stream()
                 .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
@@ -181,8 +213,8 @@ public class PostSearchService {
             out.add(new Candidate(p, f, reputation.getOrDefault(p.getAuthorId(), 1.0), fused.getOrDefault(id, 0.0),
                     cosine, friend, following, group));
         }
-        log.debug("Search '{}' viewer={}: global={} social={} hashtag={} fused={} visible={} candidates={}",
-                query.raw(), viewerId, global.size(), social.size(), hashtag.size(), candidateIds.size(), visible.size(), out.size());
+        log.debug("Search '{}' viewer={}: global={} social={} exact={} fused={} visible={} candidates={}",
+                query.raw(), viewerId, global.size(), social.size(), exact.size(), candidateIds.size(), visible.size(), out.size());
         return new Collected(out, queryVector);
     }
 
@@ -200,7 +232,10 @@ public class PostSearchService {
             reasons.put(id, reason);
             scored.add(new PostRelevanceScorer.Item(id, c.post().getAuthorId(), score, reason));
         }
-        scored.sort(Comparator.comparingDouble(PostRelevanceScorer.Item::score).reversed());
+        // Điểm bằng nhau thì bài mới hơn trước; sau đó gộp các bài trùng nội dung của cùng tác giả (xem collapseDuplicates)
+        scored.sort(Comparator.comparingDouble(PostRelevanceScorer.Item::score).reversed()
+                .thenComparing(it -> byId.get(it.postId()).post().getCreatedAt(), Comparator.nullsLast(Comparator.reverseOrder())));
+        scored = collapseDuplicates(scored, byId);
 
         double[] sortedScores = scored.stream().mapToDouble(PostRelevanceScorer.Item::score).toArray();
         List<PostRelevanceScorer.Item> kept = scored.subList(0, SearchScorer.cutoffIndex(sortedScores, SearchScorer.RELATIVE_CUTOFF));
@@ -214,6 +249,25 @@ public class PostSearchService {
                 .map(it -> new Hit(byId.get(it.postId()).post(), Math.round(it.score() * 1000.0) / 1000.0,
                         reasons.get(it.postId()), byId.get(it.postId()).cosine()))
                 .toList();
+    }
+
+    /** Bài ngắn hơn ngưỡng này (vd chỉ có ảnh, một vài chữ) không bị gộp vì trùng chữ chưa chắc là trùng bài. */
+    static final int MIN_DUPLICATE_LENGTH = 8;
+
+    /**
+     * Gộp các bài cùng tác giả có nội dung giống hệt (bỏ qua hoa thường và khoảng trắng), chỉ giữ bài điểm cao nhất (bằng điểm
+     * thì bài mới nhất, theo thứ tự đã sắp). Một người đăng đi đăng lại cùng một nội dung không nên chiếm nhiều dòng kết quả.
+     */
+    private static List<PostRelevanceScorer.Item> collapseDuplicates(List<PostRelevanceScorer.Item> sorted, Map<UUID, Candidate> byId) {
+        Set<String> seen = new HashSet<>();
+        List<PostRelevanceScorer.Item> out = new ArrayList<>(sorted.size());
+        for (PostRelevanceScorer.Item it : sorted) {
+            String content = byId.get(it.postId()).post().getContent();
+            String normalized = content == null ? "" : content.toLowerCase().replaceAll("\\s+", " ").trim();
+            if (normalized.length() >= MIN_DUPLICATE_LENGTH && !seen.add(it.authorId() + "|" + normalized)) continue;
+            out.add(it);
+        }
+        return out;
     }
 
     /**
@@ -244,18 +298,61 @@ public class PostSearchService {
         }
     }
 
-    /** Nhánh hashtag: bài gắn đúng hashtag có trong truy vấn, mới nhất trước. */
-    private List<UUID> hashtagCandidates(ParsedQuery query) {
-        if (query.hashtagTags().isEmpty()) return List.of();
-        Set<UUID> ids = new LinkedHashSet<>();
-        try {
-            for (String tag : query.hashtagTags()) {
-                postRepository.findByHashtag(tag, PageRequest.of(0, HASHTAG_LIMIT)).forEach(p -> ids.add(p.getId()));
+    /** Nhánh A: ANN toàn cục trên pgvector (HNSW), chỉ giữ bài gần nghĩa rõ rệt so với phân phối nền của truy vấn. */
+    private List<UUID> globalCandidates(List<Float> queryVector, PostEmbeddingService.QueryBaseline baseline) {
+        return postEmbeddingService.searchSimilar(queryVector, VECTOR_LIMIT, 0.0).stream()
+                .filter(m -> baseline.zScore(m.similarity()) >= SearchScorer.Z_CANDIDATE)
+                .map(PostEmbeddingService.PostVectorMatch::postId).toList();
+    }
+
+    /**
+     * Nhánh C, khớp chính xác (không dùng embedding nên vẫn chạy khi dịch vụ AI lỗi). Gồm hai nguồn cùng bản chất:
+     * <ul>
+     *   <li><b>Hashtag</b>: bài gắn đúng hashtag có trong truy vấn (tra bảng hashtag), mới nhất trước;</li>
+     *   <li><b>Từ khoá</b>: bài chứa các từ của truy vấn (đã bỏ dấu) mà embedding có thể bỏ sót, nhất là truy vấn ngắn so với bài
+     *       dài ("khoá luận tốt nghiệp" với bài "hoàn thành chương 3 của khóa luận"). Chỉ giữ bài có {@link #phraseMatch} &gt; 0.</li>
+     * </ul>
+     * Điểm nội bộ = {@link #HASHTAG_RETRIEVAL_SCORE} nếu khớp hashtag + {@link #phraseMatch} nếu khớp chữ, nên bài khớp cả hai
+     * đứng đầu; điểm bằng nhau giữ thứ tự cũ (hashtag mới nhất trước). Mỗi nguồn lỗi thì bị bỏ qua, nguồn kia vẫn dùng được.
+     */
+    private List<UUID> exactCandidates(ParsedQuery query) {
+        Map<UUID, Double> scores = new LinkedHashMap<>();
+
+        if (!query.hashtagTags().isEmpty()) {
+            try {
+                for (String tag : query.hashtagTags()) {
+                    postRepository.findByHashtag(tag, PageRequest.of(0, HASHTAG_LIMIT))
+                            .forEach(p -> scores.put(p.getId(), HASHTAG_RETRIEVAL_SCORE));
+                }
+            } catch (Exception e) {
+                log.warn("Hashtag retrieval skipped: {}", e.getMessage());
             }
-        } catch (Exception e) {
-            log.warn("Hashtag retrieval skipped: {}", e.getMessage());
         }
-        return new ArrayList<>(ids);
+
+        if (!query.foldedPhrase().isEmpty()) {
+            List<String> tokens = java.util.Arrays.stream(query.foldedPhrase().split(" "))
+                    .filter(t -> t.length() >= 2).distinct().toList();
+            if (!tokens.isEmpty()) {
+                try {
+                    String patterns = tokens.stream().map(t -> "%" + t + "%").collect(Collectors.joining(","));
+                    List<UUID> ids = postRepository.findLexicalCandidateIds(patterns, LEXICAL_POOL);
+                    if (!ids.isEmpty()) {
+                        for (Post p : postRepository.findAllWithCollectionsByIdIn(ids)) {
+                            double m = phraseMatch(query, p.getContent() == null ? "" : p.getContent());
+                            if (m > 0) scores.merge(p.getId(), m, Double::sum);
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("Lexical retrieval skipped: {}", e.getMessage());
+                }
+            }
+        }
+
+        return scores.entrySet().stream()
+                .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
+                .limit(EXACT_LIMIT)
+                .map(Map.Entry::getKey)
+                .toList();
     }
 
     /** 1,0 nếu nội dung chứa nguyên cụm truy vấn đúng dấu; 0,6 nếu chỉ khớp sau khi bỏ dấu (theo ranh giới từ); 0 nếu không. */
@@ -265,8 +362,27 @@ public class PostSearchService {
         if (exactContent.contains(query.exactPhrase())) return SearchScorer.PHRASE_EXACT;
         String joined = " " + String.join(" ", SearchTextAnalyzer.tokens(content));
         if (!query.foldedPhrase().isEmpty() && joined.contains(" " + query.foldedPhrase())) return SearchScorer.PHRASE_FOLDED;
-        return 0.0;
+        return partialPhrase(query, joined);
     }
+
+    /**
+     * Khớp một phần: truy vấn nhiều từ ("khoá luận tốt nghiệp") mà bài chỉ chứa một số từ ("khóa luận") vẫn đáng được xét.
+     * Cần ít nhất 2 từ khớp và phủ từ 50% số từ của truy vấn; điểm tối đa {@value #PHRASE_PARTIAL_MAX} (thấp hơn khớp nguyên cụm
+     * không dấu) và tỉ lệ thuận với độ phủ, nên bài khớp đủ cụm luôn xếp trên. Truy vấn một từ không dùng nhánh này.
+     */
+    static double partialPhrase(ParsedQuery query, String joinedFoldedContent) {
+        String[] qTokens = query.foldedPhrase().isEmpty() ? new String[0] : query.foldedPhrase().split(" ");
+        if (qTokens.length < 2) return 0.0;
+        int hit = 0;
+        for (String t : qTokens) {
+            if (joinedFoldedContent.contains(" " + t + " ") || joinedFoldedContent.endsWith(" " + t)) hit++;
+        }
+        double coverage = (double) hit / qTokens.length;
+        if (hit < 2 || coverage < 0.5) return 0.0;
+        return PHRASE_PARTIAL_MAX * coverage;
+    }
+
+    static final double PHRASE_PARTIAL_MAX = 0.5;
 
     /** 1,0 nếu bài gắn đúng hashtag có trong truy vấn; 0 nếu không. */
     static double hashtagMatch(ParsedQuery query, Post post) {

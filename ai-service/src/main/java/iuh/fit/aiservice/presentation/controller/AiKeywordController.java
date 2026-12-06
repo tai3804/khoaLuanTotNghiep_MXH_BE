@@ -30,6 +30,7 @@ public class AiKeywordController {
     public ResponseEntity<ApiResponse<List<SensitiveKeyword>>> getKeywords(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String severity,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
@@ -37,6 +38,7 @@ public class AiKeywordController {
         Page<SensitiveKeyword> results = selfLearningService.searchKeywords(
                 keyword,
                 category,
+                severity,
                 status,
                 PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
