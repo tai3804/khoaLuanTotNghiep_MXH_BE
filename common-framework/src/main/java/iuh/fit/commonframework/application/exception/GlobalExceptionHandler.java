@@ -38,7 +38,9 @@ public class GlobalExceptionHandler {
                 }
 
                 String msg = exception.getMessage();
-                if (msg != null && !msg.isBlank() && !msg.contains("Exception") && msg.length() < 200) {
+                // Không để lộ thông điệp kỹ thuật (tên lớp, lỗi JVM, "Handler dispatch failed"...) ra giao diện người dùng
+                boolean technical = msg != null && msg.matches("(?s).*(Exception|Error|java[.]|javax[.]|jakarta[.]|org[.]|iuh[.]fit|dispatch failed).*");
+                if (msg != null && !msg.isBlank() && !technical && msg.length() < 200) {
                         return ResponseEntity.status(500).body(ApiResponse.error(500, msg));
                 }
 
