@@ -102,6 +102,57 @@ public class AdminPostController {
         return ResponseEntity.ok(out);
     }
 
+    /** Số bài chưa xoá của từng nhóm (một truy vấn GROUP BY), dùng cho cột "bài viết" của trang quản lý hội nhóm. */
+    @GetMapping("/group-counts")
+    public ResponseEntity<java.util.Map<String, Long>> groupPostCounts() {
+        java.util.Map<String, Long> counts = new java.util.HashMap<>();
+        jdbcTemplate.query(
+                "SELECT group_id, COUNT(*) c FROM posts WHERE is_deleted = false AND group_id IS NOT NULL GROUP BY group_id",
+                rs -> {
+                    counts.put(rs.getString("group_id"), rs.getLong("c"));
+                });
+        return ResponseEntity.ok(counts);
+    }
+
+    /**
+     * Bài viết của một nhóm cho quản trị viên, mới nhất trước, bất kể trạng thái (kể cả chờ duyệt) và không phụ thuộc việc
+     * người xem có phải thành viên hay không. Chỉ trả phần cần hiển thị (nội dung cắt ngắn, số liệu), không kèm bình luận.
+     */
+    @GetMapping("/group/{groupId}")
+    public ResponseEntity<java.util.Map<String, Object>> groupPosts(
+            @PathVariable UUID groupId,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size) {
+        int s = Math.max(1, Math.min(size, 50));
+        int p = Math.max(0, page);
+        Long total = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM posts WHERE is_deleted = false AND group_id = ?", Long.class, groupId);
+        List<java.util.Map<String, Object>> items = jdbcTemplate.query(
+                "SELECT id, author_id, content, status, created_at, like_count, comment_count, share_count FROM posts "
+                        + "WHERE is_deleted = false AND group_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (rs, i) -> {
+                    java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    String content = rs.getString("content");
+                    if (content != null && content.length() > 300) content = content.substring(0, 297) + "...";
+                    m.put("id", rs.getString("id"));
+                    m.put("authorId", rs.getString("author_id"));
+                    m.put("content", content == null ? "" : content);
+                    m.put("status", rs.getString("status"));
+                    java.sql.Timestamp created = rs.getTimestamp("created_at");
+                    m.put("createdAt", created == null ? null : created.toLocalDateTime().toString());
+                    m.put("likeCount", rs.getLong("like_count"));
+                    m.put("commentCount", rs.getLong("comment_count"));
+                    m.put("shareCount", rs.getLong("share_count"));
+                    return m;
+                }, groupId, s, (long) p * s);
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("items", items);
+        body.put("total", total == null ? 0L : total);
+        body.put("page", p);
+        body.put("size", s);
+        return ResponseEntity.ok(body);
+    }
+
     @GetMapping("/count")
     public ResponseEntity<Long> countPosts() {
         return ResponseEntity.ok(postRepository.countByDeletedFalse());

@@ -28,10 +28,12 @@ public interface SensitiveKeywordRepository extends JpaRepository<SensitiveKeywo
     @Query("SELECT s FROM SensitiveKeyword s WHERE " +
            "(:keyword = '' OR LOWER(s.keyword) LIKE LOWER(CONCAT('%', :keyword, '%'))) AND " +
            "(:category = '' OR s.category = :category) AND " +
+           "(:severity = '' OR s.severity = :severity) AND " +
            "(:status = '' OR s.status = :status)")
     Page<SensitiveKeyword> searchKeywords(
             @Param("keyword") String keyword,
             @Param("category") String category,
+            @Param("severity") String severity,
             @Param("status") String status,
             Pageable pageable
     );

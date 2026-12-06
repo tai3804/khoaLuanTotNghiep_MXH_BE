@@ -27,6 +27,13 @@ public interface UserFeignClient {
     @GetMapping("/api/v1/groups/admin/all")
     List<Object> getAllGroups();
 
+    @GetMapping("/api/v1/groups/admin/{groupId}/members")
+    List<Object> getGroupMembers(@PathVariable("groupId") String groupId);
+
+    /** Tên và ảnh đại diện theo danh sách mã người dùng (phân tách bằng dấu phẩy). */
+    @GetMapping("/api/v1/users/admin/lookup")
+    List<java.util.Map<String, Object>> lookupUsers(@org.springframework.web.bind.annotation.RequestParam("ids") String ids);
+
     @DeleteMapping("/api/v1/groups/admin/{groupId}")
     void deleteGroup(@PathVariable("groupId") String groupId);
 }

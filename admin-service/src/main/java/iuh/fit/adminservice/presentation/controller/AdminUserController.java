@@ -4,7 +4,6 @@ import iuh.fit.adminservice.application.dto.response.UserInfoResponse;
 import iuh.fit.adminservice.application.dto.response.UserResponse;
 import iuh.fit.adminservice.application.features.user.commands.ban_user.BanUserCommandHandler;
 import iuh.fit.adminservice.application.features.user.commands.create_user.CreateUserCommandHandler;
-import iuh.fit.adminservice.application.features.user.commands.reset_password.ResetPasswordCommandHandler;
 import iuh.fit.adminservice.application.features.user.commands.revoke_sessions.RevokeSessionsCommandHandler;
 import iuh.fit.adminservice.application.features.user.commands.send_notification.SendNotificationCommandHandler;
 import iuh.fit.adminservice.application.features.user.commands.update_role.UpdateUserRoleCommandHandler;
@@ -29,7 +28,6 @@ public class AdminUserController {
     BanUserCommandHandler banUserCommandHandler;
     UpdateUserRoleCommandHandler updateUserRoleCommandHandler;
     CreateUserCommandHandler createUserCommandHandler;
-    ResetPasswordCommandHandler resetPasswordCommandHandler;
     RevokeSessionsCommandHandler revokeSessionsCommandHandler;
     SendNotificationCommandHandler sendNotificationCommandHandler;
 
@@ -74,19 +72,6 @@ public class AdminUserController {
             return ResponseEntity.ok(response);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
-        }
-    }
-
-    @PutMapping("/{userId}/reset-password")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> resetPassword(
-            @PathVariable String userId,
-            @RequestBody Map<String, String> body) {
-        try {
-            resetPasswordCommandHandler.handle(userId, body);
-            return ResponseEntity.ok().build();
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage() != null ? e.getMessage() : "Không thể đặt lại mật khẩu"));
         }
     }
 

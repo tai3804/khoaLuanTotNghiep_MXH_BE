@@ -1,6 +1,7 @@
 package iuh.fit.authservice.application.features.auth.commands.login_user;
 
 import iuh.fit.authservice.domain.entities.Device;
+import iuh.fit.authservice.application.features.auth.commands.mfa_email.MfaEmailCodeService;
 import iuh.fit.authservice.domain.entities.User;
 import iuh.fit.authservice.domain.enums.MfaType;
 import iuh.fit.authservice.domain.enums.UserStatus;
@@ -19,7 +20,6 @@ import lombok.experimental.FieldDefaults;
 import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,8 +41,8 @@ public class LoginUserCommandHandler {
     JwtUtil jwtUtil;
     LoginUserMapper loginUserMapper;
     OtpUtil otpUtil;
+    MfaEmailCodeService mfaEmailCodeService;
     RedisCacheService redisCacheService;
-    KafkaTemplate<String, Object> kafkaTemplate;
 
     @NonFinal
     @Value("${AUTH_MAX_FAILED_LOGIN_ATTEMPTS:5}")
@@ -166,15 +166,7 @@ public class LoginUserCommandHandler {
         }
 
         if (MfaType.EMAIL.equals(user.getMfaType())) {
-            try {
-                kafkaTemplate.send("notification.email.mfa-otp", Map.of(
-                        "email", user.getEmail(),
-                        "otp", code,
-                        "firstName", user.getFirstName() != null ? user.getFirstName() : ""
-                ));
-            } catch (Exception e) {
-                log.warn("Failed to publish MFA OTP event to Kafka: {}", e.getMessage());
-            }
+            mfaEmailCodeService.publishLoginCode(user, code);
         }
 
         return LoginUserResult.builder()

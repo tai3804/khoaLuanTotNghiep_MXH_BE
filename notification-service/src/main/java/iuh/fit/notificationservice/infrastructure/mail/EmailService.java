@@ -118,4 +118,61 @@ public class EmailService {
             throw new RuntimeException("Failed to send email", e);
         }
     }
+
+    public void sendMfaOtpEmail(String toEmail, String otpCode, String firstName, String purpose, long ttlMinutes) {
+        log.info("Sending MFA OTP email ({}) to {} via Brevo", purpose, toEmail);
+
+        try {
+            String safeOtp = HtmlUtils.htmlEscape(otpCode != null ? otpCode : "");
+            String safeName = HtmlUtils.htmlEscape(firstName != null ? firstName : "");
+            String subject;
+            String intro;
+            switch (purpose == null ? "LOGIN" : purpose) {
+                case "ENABLE" -> {
+                    subject = "Mã xác nhận bật xác thực 2 bước";
+                    intro = "Dùng mã dưới đây để bật xác thực 2 bước qua email cho tài khoản của bạn.";
+                }
+                case "DISABLE" -> {
+                    subject = "Mã xác nhận tắt xác thực 2 bước";
+                    intro = "Dùng mã dưới đây để tắt xác thực 2 bước cho tài khoản của bạn.";
+                }
+                default -> {
+                    subject = "Mã đăng nhập của bạn";
+                    intro = "Dùng mã dưới đây để hoàn tất đăng nhập vào tài khoản của bạn.";
+                }
+            }
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("api-key", apiKey != null ? apiKey.trim() : "");
+            headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+
+            Map<String, Object> body = Map.of(
+                    "sender", Map.of("name", senderName, "email", senderEmail),
+                    "to", List.of(Map.of("email", toEmail)),
+                    "subject", subject,
+                    "htmlContent",
+                    "<div style=\"font-family: Arial, sans-serif; padding: 20px; max-width: 480px;\">" +
+                    "<h2 style=\"color: #1877f2;\">" + subject + "</h2>" +
+                    "<p>" + (safeName.isEmpty() ? "Xin chào," : "Xin chào " + safeName + ",") + "</p>" +
+                    "<p>" + intro + "</p>" +
+                    "<p style=\"font-size: 32px; letter-spacing: 8px; font-weight: bold; color: #1877f2;\">" + safeOtp + "</p>" +
+                    "<p>Mã có hiệu lực trong <strong>" + ttlMinutes + " phút</strong>. Không chia sẻ mã này với bất kỳ ai.</p>" +
+                    "<p style=\"color: #65676b;\">Nếu bạn không thực hiện yêu cầu này, hãy đổi mật khẩu ngay.</p>" +
+                    "</div>");
+
+            ResponseEntity<String> response = restTemplate.postForEntity(apiUrl, new HttpEntity<>(body, headers), String.class);
+            if (response.getStatusCode().is2xxSuccessful()) {
+                log.info("MFA OTP email successfully sent to {}", toEmail);
+            } else {
+                log.error("Failed to send MFA OTP email to {}. Response: {}", toEmail, response.getBody());
+            }
+        } catch (HttpStatusCodeException e) {
+            log.error("Failed to send MFA email to {} via Brevo [HTTP {}]: {}", toEmail, e.getStatusCode(), e.getResponseBodyAsString());
+            throw new RuntimeException("Brevo API error: " + e.getResponseBodyAsString(), e);
+        } catch (Exception e) {
+            log.error("Unexpected error sending MFA email to {} via Brevo", toEmail, e);
+            throw new RuntimeException("Failed to send email", e);
+        }
+    }
 }

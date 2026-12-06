@@ -129,8 +129,8 @@ public class SelfLearningService {
         });
     }
 
-    public Page<SensitiveKeyword> searchKeywords(String keyword, String category, String status, Pageable pageable) {
-        return repository.searchKeywords(blankToEmpty(keyword), blankToEmpty(category), blankToEmpty(status), pageable);
+    public Page<SensitiveKeyword> searchKeywords(String keyword, String category, String severity, String status, Pageable pageable) {
+        return repository.searchKeywords(blankToEmpty(keyword), blankToEmpty(category), blankToEmpty(severity), blankToEmpty(status), pageable);
     }
 
     private static String blankToEmpty(String value) {

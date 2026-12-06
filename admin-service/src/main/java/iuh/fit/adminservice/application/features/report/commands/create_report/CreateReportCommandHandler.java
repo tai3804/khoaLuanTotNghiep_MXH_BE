@@ -92,11 +92,7 @@ public class CreateReportCommandHandler {
             log.info("Checking auto-hide threshold for target [{} - {}]: current pending reports = {}, threshold = {}",
                     report.getTargetType(), report.getTargetId(), pendingCount, maxReports);
 
-            boolean alreadyAutoHidden = moderationLogRepository
-                    .findFirstByTargetTypeAndTargetIdAndActionInOrderByCreatedAtDesc(
-                            report.getTargetType(), report.getTargetId(),
-                            List.of(ModerationAction.HIDE_POST, ModerationAction.DELETE_POST, ModerationAction.DELETE_COMMENT)
-                    ).isPresent();
+            boolean alreadyAutoHidden = isCurrentlyHiddenByModeration(report);
 
             if (pendingCount >= maxReports && !alreadyAutoHidden) {
                 if (report.getTargetType() == TargetType.POST) {
@@ -146,5 +142,21 @@ public class CreateReportCommandHandler {
         } catch (Exception e) {
             log.error("Error evaluating report threshold auto-hide for target {}: {}", report.getTargetId(), e.getMessage(), e);
         }
+    }
+
+    /**
+     * Nội dung đang bị ẩn/gỡ khi quyết định gần nhất của nó là ẩn hoặc gỡ. Nếu quyết định gần nhất là khôi phục (hoàn tác hoặc
+     * chấp nhận kháng nghị) thì nội dung đã hiển thị lại và các báo cáo mới phải được tính ngưỡng tự ẩn từ đầu; trước đây chỉ cần
+     * từng có một lần ẩn là không bao giờ tự ẩn lại được nữa.
+     */
+    private boolean isCurrentlyHiddenByModeration(Report report) {
+        return moderationLogRepository
+                .findFirstByTargetTypeAndTargetIdAndActionInOrderByCreatedAtDesc(
+                        report.getTargetType(), report.getTargetId(),
+                        List.of(ModerationAction.HIDE_POST, ModerationAction.DELETE_POST, ModerationAction.DELETE_COMMENT,
+                                ModerationAction.RESTORE_POST, ModerationAction.APPEAL_ACCEPTED))
+                .map(last -> last.getAction() != ModerationAction.RESTORE_POST
+                        && last.getAction() != ModerationAction.APPEAL_ACCEPTED)
+                .orElse(false);
     }
 }

@@ -171,5 +171,12 @@ class SearchPipelineTest {
         assertEquals(SearchScorer.PHRASE_EXACT, PostSearchService.phraseMatch(q, "Hôm nay mình học cả buổi ở thư viện"));
         assertEquals(SearchScorer.PHRASE_FOLDED, PostSearchService.phraseMatch(q, "Mình mua ca buoi sang o cho"));
         assertEquals(0.0, PostSearchService.phraseMatch(q, "cá hồi nướng"));
+
+        // Khớp một phần: bài có "khóa luận" nhưng không có "tốt nghiệp" vẫn được xét; bài chỉ có 1 từ thì không
+        SearchTextAnalyzer.ParsedQuery thesis = SearchTextAnalyzer.parse("khoá luận tốt nghiệp");
+        double partial = PostSearchService.phraseMatch(thesis, "Mình vừa xong chương 3 của khóa luận rồi");
+        org.junit.jupiter.api.Assertions.assertTrue(partial > 0 && partial < SearchScorer.PHRASE_FOLDED, "partial=" + partial);
+        assertEquals(0.0, PostSearchService.phraseMatch(thesis, "Hôm nay mình tốt bụng"));
+        assertEquals(SearchScorer.PHRASE_EXACT, PostSearchService.phraseMatch(thesis, "Đề tài khoá luận tốt nghiệp của mình"));
     }
 }

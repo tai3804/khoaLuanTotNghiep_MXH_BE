@@ -16,6 +16,6 @@ public class GetUnreadNotificationCountHandler {
 
     @Transactional(readOnly = true)
     public long handle(GetUnreadNotificationCountQuery query) {
-        return notificationRepository.countByRecipientIdAndIsReadFalse(query.getRecipientId());
+        return notificationRepository.countByRecipientIdAndIsReadFalseAndTypeNot(query.getRecipientId(), iuh.fit.notificationservice.domain.enums.NotificationType.NEW_MESSAGE);
     }
 }
