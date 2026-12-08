@@ -45,6 +45,7 @@ public class TrendingTopicService {
     static final double VIRAL_BURST = 2.0;
     static final int VIRAL_MIN_COUNT = 3;
     static final double MEMBERSHIP_TOLERANCE = 0.05;
+    static final int MAX_MEMBERS_PER_TOPIC = 20;
 
     private final PostRepository postRepository;
     private final PostEmbeddingService postEmbeddingService;
@@ -53,9 +54,14 @@ public class TrendingTopicService {
     public record Sample(UUID id, UUID authorId, String content, LocalDateTime createdAt, long interactions, float[] vector) {
     }
 
+    /** Một bài thuộc chủ đề, để quản trị viên xem và xử lý trực tiếp (xoá bài vi phạm). */
+    public record TopicPost(UUID id, UUID authorId, String snippet, LocalDateTime createdAt) {
+    }
+
+    /** {@code members}: tối đa {@value #MAX_MEMBERS_PER_TOPIC} bài mới nhất của chủ đề trong cửa sổ hiện tại. */
     public record Topic(int id, int posts, int previousPosts, double growthPercent, double burstScore, boolean trending,
                         long engagement, int authors, double cohesion, List<String> hashtags,
-                        UUID representativePostId, String representativeSnippet) {
+                        UUID representativePostId, String representativeSnippet, List<TopicPost> members) {
     }
 
     public record Report(int days, int totalPosts, int k, double silhouette, List<Topic> topics) {
@@ -165,9 +171,15 @@ public class TrendingTopicService {
             double growth = (cur - prev) * 100.0 / (prev + 1);
             double burst = (cur - (prev + 1)) / Math.sqrt(prev + 1.0);
             Sample rep = current.get(repIndex);
+            List<TopicPost> memberPosts = members.stream()
+                    .map(current::get)
+                    .sorted(Comparator.comparing(Sample::createdAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                    .limit(MAX_MEMBERS_PER_TOPIC)
+                    .map(s -> new TopicPost(s.id(), s.authorId(), snippet(s.content()), s.createdAt()))
+                    .toList();
             topics.add(new Topic(c, cur, prev, round1(growth), round2(burst),
                     burst >= VIRAL_BURST && cur >= VIRAL_MIN_COUNT, engagement, authors.size(), round3(cohesion[c]),
-                    hashtags, rep.id(), snippet(rep.content())));
+                    hashtags, rep.id(), snippet(rep.content()), memberPosts));
         }
         topics.sort(Comparator.comparingDouble(Topic::burstScore).reversed()
                 .thenComparing(Comparator.comparingInt(Topic::posts).reversed()));

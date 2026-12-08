@@ -4,6 +4,7 @@ import iuh.fit.authservice.presentation.controller.auth.RefreshTokenCookies;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import iuh.fit.authservice.application.exception.AuthErrorCode;
 import iuh.fit.authservice.application.features.auth.commands.mfa_disable.MfaDisableCommandHandler;
+import iuh.fit.authservice.application.features.auth.commands.mfa_email.MfaEmailCodeService;
 import iuh.fit.authservice.application.features.auth.commands.mfa_enable.MfaEnableCommandHandler;
 import iuh.fit.authservice.application.features.auth.commands.mfa_setup.MfaSetupCommand;
 import iuh.fit.authservice.application.features.auth.commands.mfa_setup.MfaSetupCommandHandler;
@@ -13,6 +14,7 @@ import iuh.fit.authservice.application.features.auth.commands.mfa_verify.MfaVeri
 import iuh.fit.authservice.presentation.constants.ApiConstants;
 import iuh.fit.authservice.presentation.dto.request.MfaDisableRequest;
 import iuh.fit.authservice.presentation.dto.request.MfaEnableRequest;
+import iuh.fit.authservice.presentation.dto.request.MfaResendRequest;
 import iuh.fit.authservice.presentation.dto.request.MfaVerifyRequest;
 import iuh.fit.authservice.presentation.dto.response.LoginUserResponse;
 import iuh.fit.authservice.presentation.dto.response.MfaSetupResponse;
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -45,6 +48,7 @@ public class MfaController {
     MfaEnableCommandHandler mfaEnableCommandHandler;
     MfaDisableCommandHandler mfaDisableCommandHandler;
     MfaVerifyCommandHandler mfaVerifyCommandHandler;
+    MfaEmailCodeService mfaEmailCodeService;
     MfaPresentationMapper mfaPresentationMapper;
     JwtUtil jwtUtil;
 
@@ -89,6 +93,43 @@ public class MfaController {
         UUID userId = UUID.fromString(currentUserIdStr);
         mfaDisableCommandHandler.handle(mfaPresentationMapper.toMfaDisableCommand(userId, request));
         return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    @GetMapping("/status")
+    @SecurityRequirement(name = "bearerAuth")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getMfaStatus() {
+        return ResponseEntity.ok(ApiResponse.success(mfaEmailCodeService.getStatus(currentUserId())));
+    }
+
+    /** Gửi mã xác nhận về email để bật 2FA bằng email. */
+    @PostMapping("/email/send-enable-code")
+    @SecurityRequirement(name = "bearerAuth")
+    public ResponseEntity<ApiResponse<Map<String, String>>> sendEnableEmailCode() {
+        String email = mfaEmailCodeService.sendEnableCode(currentUserId());
+        return ResponseEntity.ok(ApiResponse.success(Map.of("email", email)));
+    }
+
+    /** Gửi mã xác nhận về email để tắt 2FA (khi đang dùng email). */
+    @PostMapping("/email/send-disable-code")
+    @SecurityRequirement(name = "bearerAuth")
+    public ResponseEntity<ApiResponse<Map<String, String>>> sendDisableEmailCode() {
+        String email = mfaEmailCodeService.sendDisableCode(currentUserId());
+        return ResponseEntity.ok(ApiResponse.success(Map.of("email", email)));
+    }
+
+    /** Gửi lại mã đăng nhập về email (phiên MFA đang chờ, chưa có JWT). */
+    @PostMapping("/resend")
+    public ResponseEntity<ApiResponse<Map<String, String>>> resendLoginCode(@Valid @RequestBody MfaResendRequest request) {
+        String email = mfaEmailCodeService.resendLoginCode(request.getMfaToken());
+        return ResponseEntity.ok(ApiResponse.success(Map.of("email", email)));
+    }
+
+    private UUID currentUserId() {
+        String id = jwtUtil.getCurrentUserId();
+        if (id == null) {
+            throw new BusinessException(AuthErrorCode.UNAUTHORIZED);
+        }
+        return UUID.fromString(id);
     }
 
     @PostMapping("/verify")

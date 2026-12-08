@@ -1,8 +1,11 @@
 package iuh.fit.postservice.application.service.insight;
 
 import iuh.fit.postservice.application.service.PostEmbeddingService;
+import iuh.fit.postservice.application.service.ranking.FeedRankingService;
 import iuh.fit.postservice.application.service.ranking.ItemCollaborativeFilter;
 import iuh.fit.postservice.application.service.ranking.ItemCollaborativeFilter.Interaction;
+import iuh.fit.postservice.application.service.ranking.PostRelevanceScorer;
+import iuh.fit.postservice.application.service.ranking.RankedFeedSnapshot;
 import iuh.fit.postservice.application.service.ranking.UserInterestProfile;
 import iuh.fit.postservice.application.service.topic.TopicClusterer;
 import iuh.fit.postservice.application.util.TagAndHashtagHelper;
@@ -31,7 +34,8 @@ import java.util.stream.Collectors;
  * Bản đồ sở thích: biểu diễn vector sở thích 768 chiều của người dùng (chính vector mà bảng tin dùng để cộng điểm theo nội
  * dung, xem {@link UserInterestProfile}) trên cùng mặt phẳng với các bài viết và các cụm chủ đề.
  *
- * Mọi thứ được query và tính lại ở mỗi lần gọi (không cache); muốn xem dữ liệu mới thì tải lại trang.
+ * Bản đồ và vector sở thích được tính lại ở mỗi lần gọi; riêng danh sách bài ưu tiên đọc từ bản chụp xếp hạng bảng tin (cache
+ * tối đa 15 phút, xoá khi người dùng tìm kiếm, đăng hoặc xoá bài), đúng bản chụp mà trang chủ đang dùng.
  * <pre>
  * Nền bản đồ:
  *   mẫu ≤ 400 bài công khai gần đây có vector → PCA 2 trục ({@link PcaProjector}) → toạ độ từng bài
@@ -40,7 +44,8 @@ import java.util.stream.Collectors;
  *   tương tác 60 ngày (thích 1, bình luận 2, chia sẻ 3, tìm kiếm 1; nửa đời 30 ngày) → vector sở thích = tâm có trọng số
  *   → chiếu lên cùng cơ sở; quỹ đạo = vector sở thích sau mỗi tương tác gần nhất
  *   → mức gần từng chủ đề (cosine) và tỉ trọng tương tác theo chủ đề
- *   → bài bảng tin sẽ ưu tiên: bài gần câu tìm kiếm trong 24 giờ (cosine ≥ 0,40, như bảng tin) và bài gần vector sở thích
+ *   → bài bảng tin sẽ ưu tiên: lấy thẳng từ bản chụp xếp hạng của bảng tin ({@link FeedRankingService}), cùng điểm và cùng
+ *     lý do, nên sơ đồ và bảng tin không thể lệch nhau
  * </pre>
  */
 @Slf4j
@@ -53,20 +58,21 @@ public class InterestMapService {
     static final int INTERACTION_WINDOW_DAYS = 60;
     static final int MAX_EVENTS = 300;
     static final int TRAIL_STEPS = 15;
-    static final int RECOMMEND_LIMIT = 5;
+    /** Số bài đầu bảng tin (theo xếp hạng thật) hiện ở mục "Bảng tin sẽ ưu tiên". */
+    static final int RECOMMEND_LIMIT = 8;
+    /** Mã lý do của bảng tin cho bài của chính người xem: không phải gợi ý nên không liệt kê. */
+    static final String OWN_REASON = "own";
+    static final String SEARCH_REASON_PREFIX = "Gợi ý theo chủ đề bạn vừa tìm";
     static final int MIN_TOPIC_POSTS = 6;
     static final int MAX_TOPICS = 8;
     static final int RECENT_HOURS = 24;
-    /** Khớp với bảng tin: câu tìm trong 24 giờ, bài có cosine ≥ 0,40 với câu tìm được cộng điểm (PostRelevanceScorer). */
-    static final int SEARCH_RECENT_HOURS = 24;
-    static final double SEARCH_SIM_FLOOR = 0.40;
-    static final int SEARCH_RECOMMEND_LIMIT = 3;
     static final String SEARCH = "SEARCH";
 
     private final PostRepository postRepository;
     private final ReactionRepository reactionRepository;
     private final CommentRepository commentRepository;
     private final PostEmbeddingService postEmbeddingService;
+    private final FeedRankingService feedRankingService;
 
     /** {@code recent}: bài đăng trong {@link #RECENT_HOURS} giờ gần đây. */
     public record PostPoint(UUID id, double x, double y, int topic, String snippet, boolean recent) {
@@ -89,10 +95,13 @@ public class InterestMapService {
     }
 
     /**
-     * Bài bảng tin sẽ ưu tiên. {@code source} = SEARCH: gần câu tìm {@code query} trong 24 giờ; INTEREST: gần vector sở thích
-     * ({@code boost} là mức cộng điểm theo nội dung).
+     * Một bài ở đầu bảng tin "Tất cả" của người dùng, đúng thứ tự và điểm của {@link FeedRankingService}.
+     * {@code reason}: friend | following | group | interacted | collaborative | content | popular | recent | search;
+     * {@code query} là câu tìm khi reason = search. {@code similarity}/{@code boost}: độ giống và mức cộng điểm nội dung so
+     * với vector sở thích (null khi chưa có hồ sơ hoặc bài chưa có vector); {@code x, y} null nếu bài chưa có vector.
      */
-    public record Recommendation(UUID id, String snippet, double similarity, double boost, int topic, String source, String query) {
+    public record Recommendation(UUID id, String snippet, int rank, double score, String reason, String query,
+                                 Double similarity, double boost, int topic, Double x, Double y) {
     }
 
     public record InterestMap(int dimensions,
@@ -161,20 +170,13 @@ public class InterestMapService {
 
         Double userX = null, userY = null;
         float[] vector = null;
-        List<Recommendation> recommendations = new ArrayList<>();
-        Set<UUID> already = UserInterestProfile.postIds(items);
-        // Bài gần câu tìm gần nhất (trong 24 giờ): bảng tin cộng điểm mạnh cho các bài này, xếp lên đầu danh sách
-        events.stream().filter(Event::isSearch).filter(e -> e.at().isAfter(now.minusHours(SEARCH_RECENT_HOURS)))
-                .max(Comparator.comparing(Event::at))
-                .ifPresent(latest -> recommendations.addAll(recommendBySearch(basis, latest, already)));
         if (profile.isPresent()) {
             double[] xy = basis.pca().project(profile.get());
             userX = round(xy[0], 5);
             userY = round(xy[1], 5);
             vector = rounded(profile.get());
-            Set<UUID> taken = recommendations.stream().map(Recommendation::id).collect(Collectors.toSet());
-            recommendations.addAll(recommend(basis, profile.get(), already, taken));
         }
+        List<Recommendation> recommendations = feedRecommendations(userId, basis, profile.orElse(null));
 
         return new InterestMap(basis.pca().mean().length,
                 round(basis.pca().explained1(), 4), round(basis.pca().explained2(), 4),
@@ -273,33 +275,61 @@ public class InterestMapService {
         return out;
     }
 
-    /** Bài chưa tương tác gần vector sở thích nhất (bảng tin cộng điểm theo nội dung khi cosine vượt sàn 0,45). */
-    private List<Recommendation> recommend(MapBasis basis, float[] profile, Set<UUID> already, Set<UUID> taken) {
-        return basis.unitVectors().entrySet().stream()
-                .filter(e -> !already.contains(e.getKey()) && !taken.contains(e.getKey()))
-                .map(e -> Map.entry(e.getKey(), dot(profile, e.getValue())))
-                .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
-                .limit(RECOMMEND_LIMIT)
-                .map(e -> recommendation(basis, e.getKey(), e.getValue(), UserInterestProfile.boost(e.getValue()), "INTEREST", null))
-                .toList();
-    }
+    /**
+     * Mục "Bảng tin sẽ ưu tiên": {@link #RECOMMEND_LIMIT} bài đầu của bản chụp xếp hạng bảng tin "Tất cả" (cùng bản chụp mà
+     * trang chủ đang dùng, nên cùng thứ tự, điểm và lý do), bỏ bài của chính người dùng. Độ giống và mức cộng điểm nội dung chỉ
+     * để hiển thị, không dùng để xếp hạng lại.
+     */
+    private List<Recommendation> feedRecommendations(UUID userId, MapBasis basis, float[] profile) {
+        RankedFeedSnapshot snap;
+        try {
+            snap = feedRankingService.snapshot(userId, PostRelevanceScorer.Mode.RELEVANCE);
+        } catch (Exception e) {
+            log.warn("Interest map: could not read ranked feed for {}: {}", userId, e.getMessage());
+            return List.of();
+        }
+        List<UUID> ids = new ArrayList<>();
+        List<Integer> ranks = new ArrayList<>();
+        for (int i = 0; i < snap.getPostIds().size() && ids.size() < RECOMMEND_LIMIT; i++) {
+            String reason = i < snap.getReasons().size() ? snap.getReasons().get(i) : "";
+            if (OWN_REASON.equals(reason)) continue;
+            ids.add(UUID.fromString(snap.getPostIds().get(i)));
+            ranks.add(i + 1);
+        }
+        if (ids.isEmpty()) return List.of();
 
-    /** Bài chưa tương tác gần câu tìm gần nhất, chỉ lấy bài vượt ngưỡng bảng tin dùng để cộng điểm theo tìm kiếm. */
-    private List<Recommendation> recommendBySearch(MapBasis basis, Event search, Set<UUID> already) {
-        return basis.unitVectors().entrySet().stream()
-                .filter(e -> !already.contains(e.getKey()))
-                .map(e -> Map.entry(e.getKey(), dot(search.vector(), e.getValue())))
-                .filter(e -> e.getValue() >= SEARCH_SIM_FLOOR)
-                .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
-                .limit(SEARCH_RECOMMEND_LIMIT)
-                .map(e -> recommendation(basis, e.getKey(), e.getValue(), 0, SEARCH, search.query()))
-                .toList();
-    }
-
-    private static Recommendation recommendation(MapBasis basis, UUID id, double similarity, double boost, String source, String query) {
-        PostPoint p = basis.posts().stream().filter(x -> x.id().equals(id)).findFirst().orElse(null);
-        return new Recommendation(id, p == null ? "" : p.snippet(), round(similarity, 4), round(boost, 4),
-                p == null ? -1 : p.topic(), source, query);
+        Map<UUID, float[]> vectors = postEmbeddingService.getEmbeddings(ids);
+        Map<UUID, String> snippets = snippets(basis, ids);
+        Map<UUID, PostPoint> known = basis.posts().stream().collect(Collectors.toMap(PostPoint::id, p -> p, (a, b) -> a));
+        List<Recommendation> out = new ArrayList<>();
+        for (int k = 0; k < ids.size(); k++) {
+            UUID id = ids.get(k);
+            int idx = ranks.get(k) - 1;
+            String rawReason = snap.getReasons().get(idx);
+            boolean search = rawReason.startsWith(SEARCH_REASON_PREFIX);
+            String query = null;
+            if (search) {
+                int c = rawReason.indexOf(':');
+                query = c >= 0 ? rawReason.substring(c + 1).trim() : null;
+            }
+            float[] v = vectors.get(id);
+            Double sim = null, x = null, y = null;
+            double boost = 0;
+            int topic = known.containsKey(id) ? known.get(id).topic() : -1;
+            if (v != null && v.length > 0) {
+                double[] xy = basis.pca().project(v);
+                x = round(xy[0], 5);
+                y = round(xy[1], 5);
+                if (topic < 0) topic = nearestTopic(basis, v);
+                if (profile != null) {
+                    sim = round(dot(profile, v), 4);
+                    boost = round(UserInterestProfile.boost(sim), 4);
+                }
+            }
+            out.add(new Recommendation(id, snippets.getOrDefault(id, ""), ranks.get(k), round(snap.getScores().get(idx), 3),
+                    search ? "search" : rawReason, query, sim, boost, topic, x, y));
+        }
+        return out;
     }
 
     private Map<UUID, String> snippets(MapBasis basis, List<UUID> ids) {

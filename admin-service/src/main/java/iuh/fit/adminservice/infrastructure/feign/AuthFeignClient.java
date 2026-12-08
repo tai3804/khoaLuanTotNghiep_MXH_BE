@@ -30,9 +30,6 @@ public interface AuthFeignClient {
     @PostMapping("/api/v1/internal/users/create")
     UserInfoResponse createUserByAdmin(@RequestBody java.util.Map<String, Object> request);
 
-    @PutMapping("/api/v1/internal/users/{userId}/reset-password")
-    void resetPassword(@PathVariable("userId") UUID userId, @RequestBody java.util.Map<String, String> body);
-
     @PutMapping("/api/v1/internal/users/{userId}/revoke-sessions")
     void revokeSessions(@PathVariable("userId") UUID userId);
 }

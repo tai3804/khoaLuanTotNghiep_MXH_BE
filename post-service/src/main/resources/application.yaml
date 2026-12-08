@@ -41,6 +41,7 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/post_db}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:root}
+    # Cỡ pool riêng của post-service: xem PostDataSourcePoolConfig (POST_HIKARI_MAX_POOL_SIZE); khai ở đây sẽ bị application-common.yaml ghi đè
   jpa:
     # Mặc định Spring giữ kết nối DB của lần truy vấn JPA đầu tiên đến hết request (kể cả lúc chờ Gemini / gọi service khác).
     # Tìm kiếm bài viết còn dùng JdbcTemplate (xin thêm kết nối thứ hai) nên vài request đồng thời là cạn pool và kẹt đến hết

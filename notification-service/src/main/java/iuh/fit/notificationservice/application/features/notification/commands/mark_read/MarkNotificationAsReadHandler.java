@@ -37,7 +37,7 @@ public class MarkNotificationAsReadHandler {
             log.info("Marked notification {} as read for user {}", notification.getId(), command.getRecipientId());
 
             try {
-                long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(command.getRecipientId());
+                long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalseAndTypeNot(command.getRecipientId(), iuh.fit.notificationservice.domain.enums.NotificationType.NEW_MESSAGE);
                 messagingTemplate.convertAndSend("/topic/notifications.count." + command.getRecipientId(), (Object) Map.of("unreadCount", unreadCount));
 
             } catch (Exception e) {

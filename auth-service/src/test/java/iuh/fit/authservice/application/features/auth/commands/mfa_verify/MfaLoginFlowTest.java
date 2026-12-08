@@ -5,6 +5,7 @@ import iuh.fit.authservice.application.features.auth.commands.login_user.LoginUs
 import iuh.fit.authservice.application.features.auth.commands.login_user.LoginUserResult;
 import iuh.fit.authservice.application.mapper.LoginUserMapper;
 import iuh.fit.authservice.domain.entities.Device;
+import iuh.fit.authservice.application.features.auth.commands.mfa_email.MfaEmailCodeService;
 import iuh.fit.authservice.domain.entities.User;
 import iuh.fit.authservice.domain.enums.MfaType;
 import iuh.fit.authservice.domain.enums.UserStatus;
@@ -100,7 +101,8 @@ class MfaLoginFlowTest {
         ReflectionTestUtils.setField(totpUtil, "timeStepSeconds", 30);
         ReflectionTestUtils.setField(totpUtil, "codeDigits", 6);
 
-        login = new LoginUserCommandHandler(users, devices, encoder, tokens, jwtUtil, mapper, otpUtil, redis, kafka);
+        login = new LoginUserCommandHandler(users, devices, encoder, tokens, jwtUtil, mapper, otpUtil,
+                new MfaEmailCodeService(users, redis, otpUtil, kafka), redis);
         ReflectionTestUtils.setField(login, "maxFailedLoginAttempts", 5);
         ReflectionTestUtils.setField(login, "failedLoginLockoutMinutes", 15);
         verify = new MfaVerifyCommandHandler(users, devices, tokens, mapper, jwtUtil, totpUtil, redis);

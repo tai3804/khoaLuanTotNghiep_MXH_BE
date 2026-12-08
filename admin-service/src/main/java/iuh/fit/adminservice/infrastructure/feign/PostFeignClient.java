@@ -25,6 +25,16 @@ public interface PostFeignClient {
     @GetMapping("/api/v1/posts/admin/daily-activity")
     java.util.List<java.util.Map<String, Object>> getDailyActivity(@RequestParam("days") int days);
 
+    /** Số bài chưa xoá theo từng nhóm: {groupId: số bài}. */
+    @GetMapping("/api/v1/posts/admin/group-counts")
+    java.util.Map<String, Long> getGroupPostCounts();
+
+    /** Bài viết của một nhóm, mới nhất trước: {items, total, page, size}. */
+    @GetMapping("/api/v1/posts/admin/group/{groupId}")
+    java.util.Map<String, Object> getGroupPosts(@PathVariable("groupId") String groupId,
+                                                @RequestParam("page") int page,
+                                                @RequestParam("size") int size);
+
     @DeleteMapping("/api/v1/posts/admin/{postId}")
     void deletePost(@PathVariable("postId") String postId);
 }

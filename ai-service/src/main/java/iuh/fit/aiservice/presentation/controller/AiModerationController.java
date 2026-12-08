@@ -44,12 +44,30 @@ public class AiModerationController {
     @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
     public ResponseEntity<ApiResponse<List<AiModerationLog>>> getModerationLogs(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "") String action,
+            @RequestParam(defaultValue = "") String severity,
+            @RequestParam(defaultValue = "") String targetType,
+            @RequestParam(defaultValue = "") String q
     ) {
-        Page<AiModerationLog> logsPage = logRepository.findByOrderByCreatedAtDesc(
-                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))
-        );
+        Page<AiModerationLog> logsPage = logRepository.search(action.trim(), severity.trim(), targetType.trim(), q.trim(),
+                PageRequest.of(page, size));
         return ResponseEntity.ok(ApiResponse.paged(logsPage.getContent(), logsPage, "Lấy danh sách nhật ký kiểm duyệt AI thành công"));
+    }
+
+    /** Đánh dấu một quyết định của AI đã được quản trị viên hoàn tác (việc khôi phục bài do admin-service thực hiện). */
+    @PostMapping("/logs/{id}/override")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    public ResponseEntity<ApiResponse<AiModerationLog>> overrideLog(@PathVariable java.util.UUID id) {
+        AiModerationLog entry = logRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("AI moderation log not found: " + id));
+        if (entry.getOverriddenAt() == null) {
+            var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+            entry.setOverriddenAt(java.time.LocalDateTime.now());
+            entry.setOverriddenBy(auth != null ? auth.getName() : null);
+            logRepository.save(entry);
+        }
+        return ResponseEntity.ok(ApiResponse.success(entry, "Đã ghi nhận quản trị viên hoàn tác quyết định của AI"));
     }
 
     @GetMapping("/stats")

@@ -71,6 +71,24 @@ public class AdminUserController {
         return ResponseEntity.ok(response);
     }
 
+    /** Tên và ảnh đại diện của một nhóm người dùng theo mã, để trang quản trị hiển thị tác giả mà không phải tải mọi hồ sơ. */
+    @GetMapping("/lookup")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    public ResponseEntity<List<Map<String, Object>>> lookup(@RequestParam("ids") List<UUID> ids) {
+        List<UUID> limited = ids.stream().distinct().limit(200).toList();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (UserProfile p : userProfileRepository.findByUserIdIn(limited)) {
+            String name = java.util.stream.Stream.of(p.getLastName(), p.getMiddleName(), p.getFirstName())
+                    .filter(s -> s != null && !s.isBlank()).map(String::trim).collect(java.util.stream.Collectors.joining(" "));
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", p.getUserId());
+            m.put("fullName", name.isEmpty() ? "Người dùng" : name);
+            m.put("avatarUrl", p.getAvatarUrl());
+            out.add(m);
+        }
+        return ResponseEntity.ok(out);
+    }
+
     @GetMapping("/count")
     @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
     public ResponseEntity<Long> countUsers() {

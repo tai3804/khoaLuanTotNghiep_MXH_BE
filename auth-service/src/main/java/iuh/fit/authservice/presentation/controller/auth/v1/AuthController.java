@@ -27,6 +27,7 @@ import iuh.fit.authservice.domain.repository.UserRepository;
 import iuh.fit.authservice.presentation.dto.request.SendRegisterOtpRequest;
 import iuh.fit.authservice.presentation.dto.request.VerifyRegisterOtpRequest;
 import iuh.fit.authservice.application.exception.AuthErrorCode;
+import iuh.fit.authservice.application.service.OtpSendThrottle;
 import iuh.fit.commonframework.application.dto.ApiResponse;
 import iuh.fit.commonframework.application.exception.BusinessException;
 import iuh.fit.commonframework.infrastructure.cache.RedisCacheService;
@@ -80,14 +81,11 @@ public class AuthController {
     JwtUtil jwtUtil;
     JwtDecoder jwtDecoder;
     SystemConfigReader systemConfigReader;
+    OtpSendThrottle otpSendThrottle;
 
     @NonFinal
     @Value("${app.security.jwt.expiration.refresh-token}")
     long refreshTokenExpiration;
-
-    @NonFinal
-    @Value("${AUTH_OTP_COOLDOWN_SECONDS:60}")
-    int otpCooldownSeconds;
 
     @PostMapping("/register/send-otp")
     @Operation(summary = "Send registration OTP", description = "Checks if email exists and sends OTP for email verification")
@@ -98,16 +96,7 @@ public class AuthController {
             throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
         }
 
-        String cooldownKey = "register_otp_cooldown:" + email;
-        try {
-            if (redisCacheService.hasKey(cooldownKey)) {
-                throw new BusinessException(AuthErrorCode.OTP_REQUEST_COOLDOWN);
-            }
-        } catch (BusinessException be) {
-            throw be;
-        } catch (Exception e) {
-            log.warn("Redis check register cooldown error: {}", e.getMessage());
-        }
+        otpSendThrottle.check("register_otp", email);
 
         String otp = otpUtil.generateOtp();
         String redisKey = "register_email_otp:" + email;
@@ -117,7 +106,7 @@ public class AuthController {
         try {
             redisCacheService.set(redisKey, otp, otpTtl);
             redisCacheService.delete(attemptsKey);
-            redisCacheService.set(cooldownKey, "1", Duration.ofSeconds(otpCooldownSeconds > 0 ? otpCooldownSeconds : 60));
+            otpSendThrottle.record("register_otp", email);
         } catch (Exception e) {
             log.error("Failed to set register_email_otp in Redis: {}", e.getMessage());
             throw new BusinessException(AuthErrorCode.SERVICE_UNAVAILABLE);
