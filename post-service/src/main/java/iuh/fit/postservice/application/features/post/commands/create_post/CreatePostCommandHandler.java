@@ -3,6 +3,7 @@ package iuh.fit.postservice.application.features.post.commands.create_post;
 import iuh.fit.commonframework.application.dto.ApiResponse;
 import iuh.fit.commonframework.application.exception.BusinessException;
 import iuh.fit.commonframework.event.PostCreatedEvent;
+import iuh.fit.commonframework.infrastructure.outbox.OutboxKafkaTemplate;
 import iuh.fit.postservice.application.exception.PostServiceErrorCode;
 import iuh.fit.postservice.application.mapper.PostFeatureMapper;
 import iuh.fit.postservice.application.service.GroupNotificationPublisher;
@@ -194,7 +195,12 @@ public class CreatePostCommandHandler {
 
             UUID postId = savedPost.getId();
             boolean trackMediaUpload = hasFiles;
-            kafkaTemplate.send("post.created", event).whenComplete((sendResult, ex) -> {
+            // Bài kèm file mang byte file trong sự kiện (quá lớn để lưu trong outbox) và cần biết ngay lúc gửi lỗi để
+            // đánh dấu upload thất bại, nên gửi thẳng Kafka. Bài chỉ có chữ/media đã upload đi qua outbox như mọi sự kiện khác.
+            var sending = trackMediaUpload
+                    ? OutboxKafkaTemplate.sendDirectly(() -> kafkaTemplate.send("post.created", event))
+                    : kafkaTemplate.send("post.created", event);
+            sending.whenComplete((sendResult, ex) -> {
                 if (ex != null && trackMediaUpload) {
                     postPublicationHelper.markMediaUploadFailed(postId, ex);
                 }

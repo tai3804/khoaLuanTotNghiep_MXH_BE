@@ -23,6 +23,12 @@ spring:
         order_inserts: true
         order_updates: true
   kafka:
+    # Thiếu khối producer này thì Spring Boot dùng StringSerializer mặc định: mọi kafkaTemplate.send(topic, Map) của
+    # call-service đều bị từ chối ("can't convert value of class HashMap") và lỗi bị catch nuốt, nên thông báo cuộc gọi
+    # (nhỡ/từ chối/kết thúc) chưa bao giờ tới notification-service.
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
     consumer:
       group-id: call-service-group
       auto-offset-reset: earliest

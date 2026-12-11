@@ -30,6 +30,16 @@ spring:
       sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:}
 
 app:
+  # Transactional outbox cho Kafka: kafkaTemplate.send(...) ghi vào bảng outbox_event cùng transaction với nghiệp vụ,
+  # luồng nền (OutboxRelay) mới đẩy sang Kafka. Kafka sập thì sự kiện nằm chờ trong DB, không mất và không treo request.
+  outbox:
+    enabled: ${OUTBOX_ENABLED:true}                       # false = quay về gửi thẳng Kafka như trước
+    poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:5000}     # chu kỳ quét dự phòng; sau mỗi commit relay được đánh thức ngay
+    batch-size: ${OUTBOX_BATCH_SIZE:50}
+    max-payload-bytes: ${OUTBOX_MAX_PAYLOAD_BYTES:262144} # lớn hơn mức này (vd. post.created kèm file) thì gửi thẳng, không lưu DB
+    dead-after-hours: ${OUTBOX_DEAD_AFTER_HOURS:24}       # sự kiện chưa gửi được sau ngần này giờ thì bỏ (DEAD)
+    keep-sent-hours: ${OUTBOX_KEEP_SENT_HOURS:24}
+    keep-dead-hours: ${OUTBOX_KEEP_DEAD_HOURS:168}
   security:
     jwt:
       issuer-uri: ${JWT_ISSUER_URI:http://localhost:8080/auth}
