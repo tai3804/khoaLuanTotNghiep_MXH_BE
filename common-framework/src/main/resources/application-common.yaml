@@ -28,6 +28,10 @@ spring:
       security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
       sasl.mechanism: ${KAFKA_SASL_MECHANISM:SCRAM-SHA-256}
       sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:}
+    producer:
+      properties:
+        # Gửi thẳng (file post, payload lớn) khi Kafka sập: báo lỗi sau vài giây thay vì treo request 60 giây mặc định.
+        max.block.ms: ${KAFKA_PRODUCER_MAX_BLOCK_MS:5000}
 
 app:
   # Transactional outbox cho Kafka: kafkaTemplate.send(...) ghi vào bảng outbox_event cùng transaction với nghiệp vụ,
@@ -40,6 +44,15 @@ app:
     dead-after-hours: ${OUTBOX_DEAD_AFTER_HOURS:24}       # sự kiện chưa gửi được sau ngần này giờ thì bỏ (DEAD)
     keep-sent-hours: ${OUTBOX_KEEP_SENT_HOURS:24}
     keep-dead-hours: ${OUTBOX_KEEP_DEAD_HOURS:168}
+  # Phía consumer: chống xử lý trùng (processed_event) + thử lại có backoff rồi đưa vào <topic>.DLT.
+  kafka:
+    consumer:
+      dedupe-enabled: ${KAFKA_CONSUMER_DEDUPE_ENABLED:true}
+      dedupe-keep-days: ${KAFKA_CONSUMER_DEDUPE_KEEP_DAYS:7}
+      dlt-enabled: ${KAFKA_CONSUMER_DLT_ENABLED:true}
+      max-retries: ${KAFKA_CONSUMER_MAX_RETRIES:4}                  # số lần thử lại sau lần đầu (1s, 2s, 4s, 8s)
+      retry-initial-interval-ms: ${KAFKA_CONSUMER_RETRY_INITIAL_MS:1000}
+      retry-max-interval-ms: ${KAFKA_CONSUMER_RETRY_MAX_MS:10000}
   security:
     jwt:
       issuer-uri: ${JWT_ISSUER_URI:http://localhost:8080/auth}

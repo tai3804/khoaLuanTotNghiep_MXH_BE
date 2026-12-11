@@ -1,5 +1,6 @@
 package iuh.fit.commonframework.infrastructure.outbox;
 
+import iuh.fit.commonframework.infrastructure.messaging.IdempotentConsumer;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.errors.InvalidTopicException;
@@ -122,6 +123,13 @@ public class OutboxRelay implements SmartLifecycle {
                     if (purged > 0) {
                         log.info("Outbox purge removed {} old rows", purged);
                     }
+                    long dead = store.countDead();
+                    if (dead > 0) {
+                        log.warn("Outbox has {} DEAD events for '{}' (never delivered, kept {}h for inspection). "
+                                        + "Check: SELECT topic, last_error, created_at FROM outbox_event "
+                                        + "WHERE source_service = '{}' AND status = 'DEAD'",
+                                dead, store.source(), settings.keepDeadHours(), store.source());
+                    }
                 } catch (Exception ex) {
                     log.warn("Outbox purge failed: {}", ex.toString());
                 }
@@ -214,13 +222,20 @@ public class OutboxRelay implements SmartLifecycle {
         RecordHeaders headers = new RecordHeaders();
         row.headers().forEach((name, value) ->
                 headers.add(name, value == null ? null : value.getBytes(StandardCharsets.UTF_8)));
+        // id dòng outbox không đổi qua mọi lần gửi lại => consumer dùng nó để bỏ qua sự kiện trùng
+        headers.add(IdempotentConsumer.EVENT_ID_HEADER, row.id().toString().getBytes(StandardCharsets.UTF_8));
         return new ProducerRecord<>(row.topic(), null, row.key(), row.payload(), headers);
     }
 
     private void fail(OutboxStore.Claimed row, Throwable ex) {
         try {
-            store.markFailed(row.id(), describe(ex), backoffSeconds(row.attempts()), isPermanent(ex),
+            boolean dead = store.markFailed(row.id(), describe(ex), backoffSeconds(row.attempts()), isPermanent(ex),
                     settings.deadAfterHours());
+            if (dead) {
+                log.error("Outbox event {} (topic '{}') is now DEAD and will NOT be delivered: {} "
+                                + "(created {}, attempts {})",
+                        row.id(), row.topic(), describe(ex), row.createdAt(), row.attempts() + 1);
+            }
         } catch (Exception dbEx) {
             // Không ghi được trạng thái lỗi: lease sẽ hết hạn và dòng tự được thử lại.
             log.warn("Outbox could not record failure for {}: {}", row.id(), dbEx.toString());

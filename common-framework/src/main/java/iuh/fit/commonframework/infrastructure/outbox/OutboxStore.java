@@ -163,17 +163,21 @@ public class OutboxStore {
     /**
      * Ghi nhận gửi lỗi: hẹn thử lại sau {@code retryInSeconds} giây. Chuyển sang DEAD nếu lỗi không thể khắc phục
      * ({@code permanent}) hoặc sự kiện đã quá {@code deadAfterHours} giờ tuổi (thông báo quá cũ không còn giá trị).
+     *
+     * @return {@code true} nếu dòng vừa chuyển sang DEAD (sự kiện bị bỏ), để bên gọi cảnh báo.
      */
-    public void markFailed(UUID id, String error, int retryInSeconds, boolean permanent, int deadAfterHours) {
-        jdbc.update("""
+    public boolean markFailed(UUID id, String error, int retryInSeconds, boolean permanent, int deadAfterHours) {
+        List<String> status = jdbc.queryForList("""
                         UPDATE outbox_event
                            SET status = CASE WHEN ? OR created_at < now() - (? * interval '1 hour')
                                              THEN 'DEAD' ELSE 'PENDING' END,
                                locked_until = NULL,
                                next_attempt_at = now() + (? * interval '1 second'),
                                last_error = ?
-                         WHERE id = ?""",
-                permanent, (double) deadAfterHours, (double) retryInSeconds, truncate(error, 500), id);
+                         WHERE id = ?
+                     RETURNING status""",
+                String.class, permanent, (double) deadAfterHours, (double) retryInSeconds, truncate(error, 500), id);
+        return !status.isEmpty() && STATUS_DEAD.equals(status.get(0));
     }
 
     /** Xoá dòng đã gửi quá {@code keepSentHours} giờ và dòng DEAD quá {@code keepDeadHours} giờ. */
@@ -186,6 +190,14 @@ public class OutboxStore {
                                  OR (status = 'DEAD' AND created_at < now() - (? * interval '1 hour')))
                              LIMIT 1000)""",
                 source, (double) keepSentHours, (double) keepDeadHours);
+    }
+
+    /** Số dòng DEAD (sự kiện đã bị bỏ vì không gửi được) còn lưu lại, để cảnh báo vận hành. */
+    public long countDead() {
+        Long n = jdbc.queryForObject(
+                "SELECT count(*) FROM outbox_event WHERE source_service = ? AND status = 'DEAD'",
+                Long.class, source);
+        return n == null ? 0 : n;
     }
 
     public long countPending() {

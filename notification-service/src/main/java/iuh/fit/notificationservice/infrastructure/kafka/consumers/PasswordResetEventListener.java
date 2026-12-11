@@ -26,12 +26,9 @@ public class PasswordResetEventListener {
         log.info("Received PasswordResetEvent from Kafka for email: {}", email);
 
         if (email != null && otp != null) {
-            try {
-                emailService.sendPasswordResetEmail(email, otp);
-                log.info("Successfully processed password reset email notification for {}", email);
-            } catch (Exception e) {
-                log.error("Error processing password reset email notification for {}: {}", email, e.getMessage());
-            }
+            // Lỗi gửi mail được ném ra: Kafka thử lại có backoff rồi đưa vào notification.email.password-reset.DLT
+            emailService.sendPasswordResetEmail(email, otp);
+            log.info("Successfully processed password reset email notification for {}", email);
         } else {
             log.warn("Invalid payload received for password reset event: {}", event);
         }

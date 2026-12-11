@@ -97,6 +97,33 @@ class OutboxRelayTest {
     }
 
     @Test
+    void everyRecordCarriesTheOutboxRowIdSoConsumersCanDropRedeliveries() {
+        OutboxStore.Claimed a = row("post.created", 1);
+        when(store.claim(anyInt())).thenReturn(List.of(a));
+        ackEverything();
+
+        relay.drainOnce();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<ProducerRecord<String, byte[]>> sent = ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(producer).send(sent.capture(), any());
+        assertThat(new String(sent.getValue().headers().lastHeader("outbox-event-id").value(), StandardCharsets.UTF_8))
+                .isEqualTo(a.id().toString());
+    }
+
+    @Test
+    void anEventThatBecomesDeadIsReportedByTheStoreAndDoesNotBreakTheCycle() {
+        OutboxStore.Claimed old = row("post.created", 9);
+        when(store.claim(anyInt())).thenReturn(List.of(old));
+        when(store.markFailed(any(), anyString(), anyInt(), eq(true), anyInt())).thenReturn(true);
+        when(producer.send(any(), any())).thenThrow(new RecordTooLargeException("too large"));
+
+        assertThat(relay.drainOnce()).isEqualTo(1);
+
+        verify(store).markFailed(eq(old.id()), anyString(), anyInt(), eq(true), eq(24));
+    }
+
+    @Test
     void kafkaDownStopsTheBatchAfterFirstFailureAndSchedulesRetries() {
         OutboxStore.Claimed a = row("t", 1);
         OutboxStore.Claimed b = row("t", 3);

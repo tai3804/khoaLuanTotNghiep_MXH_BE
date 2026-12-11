@@ -31,10 +31,7 @@ public class MfaOtpEventListener {
             log.warn("Invalid payload received for MFA OTP event: {}", event);
             return;
         }
-        try {
-            emailService.sendMfaOtpEmail(email, otp, firstName, purpose, ttlMinutes);
-        } catch (Exception e) {
-            log.error("Error processing MFA OTP email for {}: {}", email, e.getMessage());
-        }
+        // Lỗi gửi mail được ném ra: Kafka thử lại có backoff rồi đưa vào notification.email.mfa-otp.DLT
+        emailService.sendMfaOtpEmail(email, otp, firstName, purpose, ttlMinutes);
     }
 }
