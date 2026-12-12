@@ -16,6 +16,15 @@ spring:
       enabled: true
   config:
     import: classpath:application-common.yaml
+  cloud:
+    openfeign:
+      client:
+        config:
+          # Kiểm tra từ cấm của bình luận (BannedWordGuard) nằm trên đường đăng bình luận nên không được chờ lâu như mặc định
+          # (đọc 60 giây): quá hạn thì cho bình luận đi qua. Khóa cấu hình là contextId của Feign client.
+          moderationTextClient:
+            connect-timeout: 1000
+            read-timeout: 3000
   cache:
     redis:
       # Viewer-specific feed data. Short TTL limits stale friendship visibility;
