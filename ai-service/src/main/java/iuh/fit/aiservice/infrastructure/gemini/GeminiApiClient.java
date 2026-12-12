@@ -485,7 +485,15 @@ public class GeminiApiClient {
             for (InetAddress addr : addresses) {
                 if (addr.isLoopbackAddress() || addr.isSiteLocalAddress() || addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress()) {
                     String hostLower = host.toLowerCase();
-                    if (!hostLower.contains("minio") && !hostLower.contains("localhost")) {
+                    // Chỉ cho phép đúng máy + cổng của kho media nội bộ (MinIO 9000, hoặc media qua gateway/media-service ở
+                    // /api/v1/media/). Trước đây chỉ cần tên máy CHỨA "localhost"/"minio" (kể cả minio.ten-mien-la.com) và cổng
+                    // nào cũng được, nên gọi được tới mọi dịch vụ nội bộ (SSRF).
+                    int port = uri.getPort();
+                    String uriPath = uri.getPath() == null ? "" : uri.getPath();
+                    boolean trustedMediaHost = hostLower.equals("localhost") || hostLower.equals("minio") || hostLower.equals("media-service");
+                    boolean trustedMediaTarget = port == 9000
+                            || ((port == 8080 || port == 8084) && uriPath.startsWith("/api/v1/media/"));
+                    if (!(trustedMediaHost && trustedMediaTarget)) {
                         log.warn("Blocked potentially unsafe host IP address in fetchImageInlinePart: {}", addr);
                         return Optional.empty();
                     }

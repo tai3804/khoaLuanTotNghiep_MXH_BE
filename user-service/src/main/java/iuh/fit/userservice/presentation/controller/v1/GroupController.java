@@ -1,5 +1,6 @@
 package iuh.fit.userservice.presentation.controller.v1;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import iuh.fit.commonframework.application.dto.ApiResponse;
 import iuh.fit.commonframework.application.exception.BusinessException;
 import iuh.fit.commonframework.infrastructure.security.JwtUtil;
@@ -34,6 +35,9 @@ import java.util.UUID;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class GroupController {
 
+    // Mỗi hồ sơ/nhóm thiếu vector tốn một lần gọi Gemini (tối đa `limit` lần mỗi request): chỉ quản trị viên được kích hoạt
+    // (bản của post-service đã ADMIN-only; trước đây ai đăng nhập cũng gọi được).
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/embeddings/backfill")
     public ResponseEntity<ApiResponse<Map<String, Object>>> backfillEmbeddings(
             @RequestParam(defaultValue = "50") int limit) {

@@ -26,12 +26,9 @@ public class RegisterOtpEventListener {
         log.info("Received RegisterOtpEvent from Kafka for email: {}", email);
 
         if (email != null && otp != null) {
-            try {
-                emailService.sendRegistrationOtpEmail(email, otp);
-                log.info("Successfully processed registration OTP email notification for {}", email);
-            } catch (Exception e) {
-                log.error("Error processing registration OTP email notification for {}: {}", email, e.getMessage());
-            }
+            // Lỗi gửi mail được ném ra: Kafka thử lại có backoff rồi đưa vào notification.email.register-otp.DLT
+            emailService.sendRegistrationOtpEmail(email, otp);
+            log.info("Successfully processed registration OTP email notification for {}", email);
         } else {
             log.warn("Invalid payload received for registration OTP event: {}", event);
         }

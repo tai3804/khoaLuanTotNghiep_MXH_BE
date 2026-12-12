@@ -33,6 +33,7 @@ public class AiModerationService {
     private final GeminiApiClient geminiApiClient;
     private final FastSensitiveWordFilter fastFilter;
     private final iuh.fit.aiservice.application.engine.AdminBlacklistMatcher adminBlacklist;
+    private final iuh.fit.aiservice.application.engine.VietnameseTextNormalizer textNormalizer;
     private final SelfLearningService selfLearningService;
     private final AiNotificationProducer aiNotificationProducer;
     private final iuh.fit.aiservice.infrastructure.event.PostModerationProducer postModerationProducer;
@@ -218,6 +219,21 @@ public class AiModerationService {
         }
 
         return geminiApiClient.evaluate(content);
+    }
+
+    /**
+     * Luật cứng dành cho nơi phải trả lời ngay (bình luận): chỉ đối chiếu danh sách từ cấm của quản trị viên, KHÔNG gọi Gemini
+     * và KHÔNG dùng từ điển từ khóa nhạy cảm. Từ điển đó là bằng chứng yếu cần ngữ cảnh ("giết người" trong một bản tin,
+     * "cave" tiếng Anh) nên chỉ hợp để chấm điểm cùng Gemini, không hợp để chặn thẳng.
+     * Tắt kiểm duyệt AI ở trang cài đặt thì không chặn gì, giống luồng kiểm duyệt bài viết.
+     *
+     * @return các từ cấm (dạng quản trị viên nhập) có trong văn bản; rỗng nếu không có hoặc kiểm duyệt đang tắt
+     */
+    public java.util.List<String> findBannedWords(String text) {
+        if (text == null || text.isBlank() || !isDynamicModerationEnabled()) {
+            return java.util.List.of();
+        }
+        return adminBlacklist.findMatches(textNormalizer.stripMentions(text));
     }
 
     /**

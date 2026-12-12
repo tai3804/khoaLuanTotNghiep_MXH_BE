@@ -1,5 +1,6 @@
 package iuh.fit.authservice.application.features.auth.commands.login_user;
 
+import iuh.fit.authservice.application.features.auth.MfaSessionKeys;
 import iuh.fit.authservice.domain.entities.Device;
 import iuh.fit.authservice.application.features.auth.commands.mfa_email.MfaEmailCodeService;
 import iuh.fit.authservice.domain.entities.User;
@@ -145,34 +146,34 @@ public class LoginUserCommandHandler {
 
     private LoginUserResult processMfaLogin(User user) {
         String mfaToken = UUID.randomUUID().toString();
+        MfaType mfaType = user.getMfaType() != null ? user.getMfaType() : MfaType.TOTP;
 
         String code = null;
-        if (MfaType.EMAIL.equals(user.getMfaType())) {
+        if (MfaType.EMAIL.equals(mfaType)) {
             code = otpUtil.generateOtp();
         }
 
-        // Phiên MFA tạm thời: đúng các khóa mà MfaVerifyCommandHandler đọc ở bước xác minh
-        // (trước đây lưu dưới khóa "mfa:token:" nên bước xác minh không tìm thấy phiên và luôn báo sai mã).
+        // Các khoá này do MfaVerifyCommandHandler đọc (dùng chung MfaSessionKeys). Từng ghi vào một khoá "mfa:token:" mà
+        // không ai đọc, nên mọi lần xác minh 2FA đều báo mã không hợp lệ.
         try {
-            Duration ttl = otpUtil.getDefaultTtl();
-            redisCacheService.set("mfa_session:" + mfaToken, user.getId().toString(), ttl);
-            redisCacheService.set("mfa_session_type:" + mfaToken, user.getMfaType().name(), ttl);
+            redisCacheService.set(MfaSessionKeys.session(mfaToken), user.getId().toString(), otpUtil.getDefaultTtl());
+            redisCacheService.set(MfaSessionKeys.sessionType(mfaToken), mfaType.name(), otpUtil.getDefaultTtl());
             if (code != null) {
-                redisCacheService.set("mfa_email_otp:" + mfaToken, code, ttl);
+                redisCacheService.set(MfaSessionKeys.emailOtp(mfaToken), code, otpUtil.getDefaultTtl());
             }
         } catch (Exception e) {
             log.error("Redis Connection Error when processing MFA login: {}", e.getMessage());
             throw new BusinessException(AuthErrorCode.SERVICE_UNAVAILABLE);
         }
 
-        if (MfaType.EMAIL.equals(user.getMfaType())) {
+        if (MfaType.EMAIL.equals(mfaType)) {
             mfaEmailCodeService.publishLoginCode(user, code);
         }
 
         return LoginUserResult.builder()
                 .mfaRequired(true)
                 .mfaToken(mfaToken)
-                .mfaType(user.getMfaType())
+                .mfaType(mfaType)
                 .build();
     }
 }

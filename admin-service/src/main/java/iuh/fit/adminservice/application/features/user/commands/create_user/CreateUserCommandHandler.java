@@ -25,7 +25,25 @@ public class CreateUserCommandHandler {
     ObjectMapper objectMapper = new ObjectMapper();
 
     public UserInfoResponse handle(Map<String, Object> request) {
-        String email = (String) request.get("email");
+        // Đầu vào là Map thô nên trước đây email sai định dạng vẫn tạo được tài khoản ACTIVE, còn sai kiểu dữ liệu thì ClassCastException (500)
+        if (request == null) {
+            throw new IllegalArgumentException("Thiếu dữ liệu tạo tài khoản");
+        }
+        for (Map.Entry<String, Object> entry : request.entrySet()) {
+            Object value = entry.getValue();
+            if (value != null && !(value instanceof String) && !(value instanceof Boolean)) {
+                throw new IllegalArgumentException("Trường '" + entry.getKey() + "' không hợp lệ");
+            }
+            if (value instanceof String text && text.length() > 255) {
+                throw new IllegalArgumentException("Trường '" + entry.getKey() + "' quá dài (tối đa 255 ký tự)");
+            }
+        }
+        Object rawEmail = request.get("email");
+        if (!(rawEmail instanceof String candidate) || !candidate.trim().matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw new IllegalArgumentException("Email không hợp lệ");
+        }
+        String email = candidate.trim();
+        request.put("email", email);
         String role = request.get("role") != null ? (String) request.get("role") : "USER";
         log.info("Admin creating user: email={}, role={}", email, role);
         try {

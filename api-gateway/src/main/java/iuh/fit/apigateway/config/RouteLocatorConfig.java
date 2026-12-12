@@ -113,7 +113,9 @@ public class RouteLocatorConfig {
     @Order(Ordered.HIGHEST_PRECEDENCE)
     public GlobalFilter internalBoundaryProtectionFilter() {
         return (exchange, chain) -> {
-            String path = exchange.getRequest().getURI().getRawPath();
+            // Chuẩn hoá trước khi so khớp: "/api/v1/ai//embeddings", "/api/v1/ai/%65mbeddings", "/API/v1/..." vẫn tới được cùng
+            // một đường dẫn ở ai-service nên trước đây qua mặt được luật chặn dưới đây (gọi embeddings không cần đăng nhập)
+            String path = GatewayPaths.canonical(exchange.getRequest().getURI().getRawPath());
             // /api/v1/ai/embeddings/** do post-service và user-service gọi thẳng vào ai-service (không qua gateway) và ai-service
             // mở công khai đường dẫn này; nếu để route /api/v1/ai/** chuyển tiếp thì bất kỳ ai trên Internet cũng gọi được
             // và đốt hạn ngạch Gemini mà không cần đăng nhập.

@@ -1,6 +1,7 @@
 package iuh.fit.postservice.infrastructure.client.user;
 
 import iuh.fit.commonframework.application.dto.ApiResponse;
+import iuh.fit.postservice.infrastructure.client.InternalApiKeyClientConfig;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,7 +15,7 @@ import java.util.UUID;
         name = "user-service",
         contextId = "groupInternalClient",
         url = "${USER_SERVICE_URL:}",
-        configuration = ReputationClientConfig.class)
+        configuration = InternalApiKeyClientConfig.class)
 public interface GroupInternalClient {
 
     @GetMapping("/api/v1/internal/groups/{groupId}/notify-context")

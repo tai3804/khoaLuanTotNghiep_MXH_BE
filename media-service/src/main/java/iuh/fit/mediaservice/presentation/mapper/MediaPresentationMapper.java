@@ -52,7 +52,9 @@ public interface MediaPresentationMapper {
 
     private static String formatBytes(long bytes) {
         if (bytes <= 0) return "0 B";
-        int exp = (int) (Math.log(bytes) / Math.log(1024));
+        // Dưới 1 KB thì exp = 0 và "KMGTPE".charAt(exp - 1) ném lỗi (GET /media/quota trả 500 cho người dùng mới)
+        if (bytes < 1024) return bytes + " B";
+        int exp = Math.min((int) (Math.log(bytes) / Math.log(1024)), 6);
         char pre = "KMGTPE".charAt(exp - 1);
         return String.format("%.2f %cB", bytes / Math.pow(1024, exp), pre);
     }

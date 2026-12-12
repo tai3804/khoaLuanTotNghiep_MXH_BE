@@ -32,7 +32,7 @@ class AiAssistantChatTest {
         rag = mock(RagAssistantService.class);
         summary = mock(PostSummaryService.class);
         controller = new AiAssistantController(gemini, summary, rag);
-        when(rag.prepare(anyString())).thenAnswer(inv -> new RagContextBuilder.Augmented(inv.getArgument(0), List.of()));
+        when(rag.prepare(anyString(), any())).thenAnswer(inv -> new RagContextBuilder.Augmented(inv.getArgument(0), List.of()));
         // Gemini không khả dụng: client trả về đúng giá trị dự phòng được truyền vào
         when(gemini.chatWithHistory(anyString(), any(), any())).thenAnswer(inv -> inv.getArgument(2));
         when(gemini.generateText(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));

@@ -307,7 +307,15 @@ public class AwsS3StorageService {
             }
 
             headers.setCacheControl(CacheControl.maxAge(30, TimeUnit.DAYS).cachePublic());
-            headers.set(HttpHeaders.CONTENT_DISPOSITION, "inline");
+            // Tệp do người dùng tải lên được phục vụ ngay trên miền API: html/svg có script mà trả "inline" thì chạy được trong
+            // nguồn gốc của API (XSS lưu trữ). Chỉ ảnh bitmap/video/audio được hiển thị inline; mọi loại khác (html, svg, pdf,
+            // tài liệu...) bị ép tải về, kèm nosniff và CSP sandbox để trình duyệt không thực thi nội dung.
+            String servedType = contentType == null ? "" : contentType.toLowerCase(java.util.Locale.ROOT);
+            boolean safeInline = (servedType.startsWith("image/") && !servedType.contains("svg"))
+                    || servedType.startsWith("video/") || servedType.startsWith("audio/");
+            headers.set(HttpHeaders.CONTENT_DISPOSITION, safeInline ? "inline" : "attachment");
+            headers.set("X-Content-Type-Options", "nosniff");
+            headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
 
             return ResponseEntity.ok()
                     .headers(headers)

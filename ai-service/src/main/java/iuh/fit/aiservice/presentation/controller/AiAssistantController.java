@@ -5,6 +5,7 @@ import iuh.fit.aiservice.application.exception.AiServiceErrorCode;
 import iuh.fit.commonframework.application.exception.BusinessException;
 import iuh.fit.aiservice.application.service.PostSummaryService;
 import iuh.fit.aiservice.application.service.RagAssistantService;
+import iuh.fit.aiservice.application.service.knowledge.KnowledgeSearchService;
 import iuh.fit.aiservice.application.service.rag.RagContextBuilder;
 import iuh.fit.aiservice.infrastructure.gemini.GeminiApiClient;
 import iuh.fit.commonframework.application.dto.ApiResponse;
@@ -14,6 +15,9 @@ import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -213,17 +217,16 @@ public class AiAssistantController {
             throw new BusinessException(AiServiceErrorCode.AI_ASSISTANT_EMPTY_MESSAGE);
         }
 
-        // RAG: truy xuất bài viết liên quan (theo quyền xem của người hỏi) rồi để mô hình sinh câu trả lời dựa trên tư liệu đó.
+        // RAG: truy xuất tài liệu hướng dẫn (theo vai trò của người hỏi) và bài viết liên quan (theo quyền xem của người hỏi)
+        // rồi để mô hình sinh câu trả lời dựa trên tư liệu đó.
         // Không có câu trả lời dự phòng: nếu Gemini không trả lời được thì báo lỗi 400 rõ ràng cho giao diện.
-        RagContextBuilder.Augmented rag = ragAssistantService.prepare(message);
+        RagContextBuilder.Augmented rag = ragAssistantService.prepare(message, KnowledgeSearchService.audiencesFor(currentRoles()));
         String reply = geminiApiClient.chatWithHistory(rag.prompt(), request.getHistory(), null);
         if (reply == null || reply.isBlank()) {
             log.warn("Trợ lý AI không nhận được câu trả lời từ Gemini cho tin nhắn dài {} ký tự", message.length());
             throw new BusinessException(AiServiceErrorCode.AI_ASSISTANT_UNAVAILABLE);
         }
-        List<ChatSource> sources = rag.sources().stream()
-                .map(p -> new ChatSource(p.postId().toString(), p.text().length() > 160 ? p.text().substring(0, 160).trim() + "..." : p.text()))
-                .toList();
+        List<ChatSource> sources = rag.sources().stream().map(AiAssistantController::toChatSource).toList();
 
         return ResponseEntity.ok(ApiResponse.success(new ChatResponse(reply.trim(), sources), "Trả lời thành công"));
     }
@@ -445,10 +448,32 @@ public class AiAssistantController {
         }
     }
 
+    /**
+     * Một nguồn được dùng trong câu trả lời. {@code type} là {@code POST} (bài viết, có {@code postId}) hoặc {@code DOC}
+     * (đoạn tài liệu hướng dẫn, có {@code title} dạng "Tên tài liệu > Mục", không có {@code postId}).
+     */
     @Data
     @AllArgsConstructor
     public static class ChatSource {
+        private String type;
         private String postId;
+        private String title;
         private String snippet;
+    }
+
+    private static ChatSource toChatSource(RagContextBuilder.Passage p) {
+        String flat = p.text().replace('\n', ' ');
+        String snippet = flat.length() > 160 ? flat.substring(0, 160).trim() + "..." : flat;
+        if (p.isDoc()) {
+            return new ChatSource("DOC", null, p.title(), snippet);
+        }
+        return new ChatSource("POST", p.ref(), null, snippet);
+    }
+
+    /** Vai trò của người đang gọi (ROLE_USER, ROLE_MODERATOR, ROLE_ADMIN...), dùng để chọn tài liệu được phép xem. */
+    private static List<String> currentRoles() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null) return List.of();
+        return auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
     }
 }

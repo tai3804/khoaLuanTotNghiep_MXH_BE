@@ -162,9 +162,7 @@ public class FastSensitiveWordFilter {
         }
 
         // Loại bỏ các tag mention @[Tên] hoặc @Tên khỏi chuỗi kiểm duyệt từ khóa thô để tránh chặn tên bạn bè
-        String textWithoutMentions = rawText
-                .replaceAll("@\\[[^\\]]+\\](?:\\([a-zA-Z0-9_\\-]+\\))?", " ")
-                .replaceAll("@[\\p{L}\\p{N}_]+", " ");
+        String textWithoutMentions = normalizer.stripMentions(rawText);
 
         String normalized = normalizer.normalize(textWithoutMentions);
         String deObfuscated = normalizer.removeObfuscation(normalized);

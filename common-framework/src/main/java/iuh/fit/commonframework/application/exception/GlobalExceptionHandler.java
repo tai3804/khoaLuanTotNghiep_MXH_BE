@@ -26,8 +26,6 @@ public class GlobalExceptionHandler {
 
         @ExceptionHandler(value = Exception.class)
         public ResponseEntity<ApiResponse<Void>> handlingRuntimeException(Exception exception) {
-                log.error("Exception: ", exception);
-
                 // Unwrap BusinessException if wrapped inside nested exceptions
                 Throwable cause = exception.getCause();
                 while (cause != null) {
@@ -37,6 +35,15 @@ public class GlobalExceptionHandler {
                         cause = cause.getCause();
                 }
 
+                // Dữ liệu client gửi lên sai (phân trang âm, ký tự NUL, quá dài so với cột, vi phạm ràng buộc) phải là 400,
+                // không phải lỗi hệ thống 500
+                if (isClientDataError(exception)) {
+                        log.warn("Client data error: {}", exception.getMessage());
+                        ErrorCode errorCode = ErrorCode.INVALID_INPUT;
+                        return ResponseEntity.status(errorCode.getStatusCode()).body(
+                                        ApiResponse.error(errorCode.getCode(), errorCode.getMessage()));
+                }
+
                 String msg = exception.getMessage();
                 // Không để lộ thông điệp kỹ thuật (tên lớp, lỗi JVM, "Handler dispatch failed"...) ra giao diện người dùng
                 boolean technical = msg != null && msg.matches("(?s).*(Exception|Error|java[.]|javax[.]|jakarta[.]|org[.]|iuh[.]fit|dispatch failed).*");
@@ -44,6 +51,9 @@ public class GlobalExceptionHandler {
                         return ResponseEntity.status(500).body(ApiResponse.error(500, msg));
                 }
 
+                log.error("Exception: ", exception);
+
+                // Không trả nội dung ngoại lệ nội bộ (tên lớp, câu lỗi SQL/Feign/AWS...) ra ngoài; chi tiết nằm trong log
                 ApiResponse<Void> apiResponse = ApiResponse.error(
                                 ErrorCode.UNCATEGORIZED_EXCEPTION.getCode(),
                                 ErrorCode.UNCATEGORIZED_EXCEPTION.getMessage());
@@ -57,6 +67,32 @@ public class GlobalExceptionHandler {
                 int status = exception.getStatusCode().value();
                 String reason = exception.getReason() != null ? exception.getReason() : exception.getStatusCode().toString();
                 return ResponseEntity.status(status).body(ApiResponse.error(status, reason));
+        }
+
+        private static boolean isClientDataError(Throwable error) {
+                for (Throwable t = error; t != null; t = t.getCause()) {
+                        if (t instanceof ConstraintViolationException) {
+                                return true;
+                        }
+                        if (t instanceof java.sql.SQLException sql) {
+                                String state = sql.getSQLState();
+                                // 22001 chuỗi quá dài, 22021/22P05 ký tự không hợp lệ (NUL), 22003 số ngoài phạm vi,
+                                // 22P02 sai định dạng, 23502 vi phạm NOT NULL
+                                if (state != null && (state.equals("22001") || state.equals("22021") || state.equals("22P05")
+                                                || state.equals("22003") || state.equals("22P02") || state.equals("23502"))) {
+                                        return true;
+                                }
+                        }
+                        String message = t.getMessage();
+                        if (t instanceof IllegalArgumentException && message != null
+                                        && message.matches("(?s)^Page (index|size|offset).*")) {
+                                return true;
+                        }
+                        if (message != null && message.contains("invalid byte sequence for encoding")) {
+                                return true;
+                        }
+                }
+                return false;
         }
 
         @ExceptionHandler(value = BusinessException.class)

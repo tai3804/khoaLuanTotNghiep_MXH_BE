@@ -7,6 +7,7 @@ import iuh.fit.postservice.domain.entities.Comment;
 import iuh.fit.postservice.domain.entities.Post;
 import iuh.fit.postservice.infrastructure.client.media.MediaClient;
 import iuh.fit.postservice.infrastructure.persistence.repository.CommentRepository;
+import iuh.fit.postservice.infrastructure.realtime.PostRealtimePublisher;
 import iuh.fit.postservice.infrastructure.persistence.repository.PostRepository;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ public class DeleteCommentCommandHandler {
     PostRepository postRepository;
     MediaClient mediaClient;
     JwtUtil jwtUtil;
+    PostRealtimePublisher realtimePublisher;
 
     @Transactional
     @CacheEvict(cacheNames = { "post-feed-v2", "post-user-feed-v2", "post-detail-v2" }, allEntries = true)
@@ -84,6 +86,15 @@ public class DeleteCommentCommandHandler {
             long realCommentCount = commentRepository.countByPostIdAndDeletedFalse(post.getId());
             post.setCommentCount(realCommentCount);
             postRepository.save(post);
+
+            java.util.Map<String, Object> realtimeEvent = new java.util.LinkedHashMap<>();
+            realtimeEvent.put("event", "COMMENT_DELETED");
+            realtimeEvent.put("postId", post.getId().toString());
+            realtimeEvent.put("commentId", comment.getId().toString());
+            realtimeEvent.put("parentCommentId", comment.getParentCommentId() != null ? comment.getParentCommentId().toString() : null);
+            realtimeEvent.put("authorId", comment.getAuthorId().toString());
+            realtimeEvent.put("commentCount", realCommentCount);
+            realtimePublisher.publishAfterCommit(PostRealtimePublisher.COMMENT_CHANNEL, realtimeEvent);
         }
     }
 }

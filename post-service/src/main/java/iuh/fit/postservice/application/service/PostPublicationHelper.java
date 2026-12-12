@@ -5,6 +5,7 @@ import iuh.fit.postservice.domain.entities.Post;
 import iuh.fit.postservice.domain.enums.PostStatus;
 import iuh.fit.postservice.infrastructure.cache.PostCacheEvictor;
 import iuh.fit.postservice.infrastructure.persistence.repository.PostRepository;
+import iuh.fit.postservice.infrastructure.realtime.PostRealtimePublisher;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -32,6 +33,7 @@ public class PostPublicationHelper {
     PostCacheEvictor postCacheEvictor;
     TransactionTemplate transactionTemplate;
     PostEmbeddingService postEmbeddingService;
+    PostRealtimePublisher realtimePublisher;
 
     /**
      * Gửi các thông báo sau khi bài viết đã chính thức PUBLISHED (TAG_POST, thông báo nhóm, phát trực tiếp) và sinh vector
@@ -48,6 +50,20 @@ public class PostPublicationHelper {
 
         if (post.getContent() != null && !post.getContent().isBlank()) {
             postEmbeddingService.vectorizePostAsync(post.getId(), post.getContent());
+        }
+
+        // Thời gian thực: báo qua Redis cho những người đang mở bảng tin (banner "Có bài viết mới"). Mọi đường xuất bản
+        // (đăng thẳng, media xử lý xong, hẹn giờ, nhóm duyệt) đều đi qua đây.
+        try {
+            Map<String, Object> feedEvent = new java.util.LinkedHashMap<>();
+            feedEvent.put("event", "POST_PUBLISHED");
+            feedEvent.put("postId", post.getId().toString());
+            feedEvent.put("authorId", post.getAuthorId() != null ? post.getAuthorId().toString() : null);
+            feedEvent.put("privacy", post.getPrivacy() != null ? post.getPrivacy().name() : null);
+            feedEvent.put("groupId", post.getGroupId() != null ? post.getGroupId().toString() : null);
+            realtimePublisher.publishAfterCommit(PostRealtimePublisher.COMMENT_CHANNEL, feedEvent);
+        } catch (Exception e) {
+            log.debug("Could not publish POST_PUBLISHED realtime event: {}", e.getMessage());
         }
 
         Set<UUID> taggedUsers = post.getTaggedUserIds();

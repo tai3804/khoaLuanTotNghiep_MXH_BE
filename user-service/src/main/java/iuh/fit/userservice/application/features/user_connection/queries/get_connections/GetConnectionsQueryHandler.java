@@ -75,7 +75,17 @@ public class GetConnectionsQueryHandler {
                 userProfileRepository.findByUserIdIn(otherUserIds).stream()
                         .collect(Collectors.toMap(UserProfile::getUserId, p -> p, (a, b) -> a));
 
-        List<UserConnectionResult> content = pageResult.getContent().stream().map(conn -> {
+        // Bỏ các kết nối trỏ tới người dùng không còn hồ sơ (tài khoản đã xoá): trước đây chúng vẫn được trả về với tên rỗng,
+        // tính vào số bạn bè và hiện thành một liên hệ "Người dùng" không mở được.
+        List<UserConnection> liveConnections = pageResult.getContent().stream()
+                .filter(conn -> {
+                    UUID other = resolveOtherUserId(conn, query.getUserId(), mode);
+                    return other != null && profileMap.containsKey(other);
+                })
+                .toList();
+        long droppedOrphans = pageResult.getContent().size() - liveConnections.size();
+
+        List<UserConnectionResult> content = liveConnections.stream().map(conn -> {
             UUID otherUserId = resolveOtherUserId(conn, query.getUserId(), mode);
             UserProfile profile = otherUserId != null ? profileMap.get(otherUserId) : null;
 
@@ -109,7 +119,7 @@ public class GetConnectionsQueryHandler {
                 .content(content)
                 .page(pageResult.getNumber())
                 .size(pageResult.getSize())
-                .totalElements(pageResult.getTotalElements())
+                .totalElements(Math.max(0, pageResult.getTotalElements() - droppedOrphans))
                 .totalPages(pageResult.getTotalPages())
                 .last(pageResult.isLast())
                 .build();

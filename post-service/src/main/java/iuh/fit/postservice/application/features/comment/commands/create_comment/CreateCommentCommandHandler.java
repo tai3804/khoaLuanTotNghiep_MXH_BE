@@ -4,6 +4,7 @@ import iuh.fit.commonframework.application.dto.ApiResponse;
 import iuh.fit.commonframework.application.exception.BusinessException;
 import iuh.fit.postservice.application.exception.PostServiceErrorCode;
 import iuh.fit.postservice.application.mapper.CommentFeatureMapper;
+import iuh.fit.postservice.application.service.BannedWordGuard;
 import iuh.fit.postservice.application.service.PostVisibilityService;
 import iuh.fit.postservice.application.service.ReputationGuard;
 import iuh.fit.postservice.application.util.TagAndHashtagHelper;
@@ -13,6 +14,7 @@ import iuh.fit.postservice.domain.enums.PostStatus;
 import iuh.fit.postservice.infrastructure.client.media.MediaClient;
 import iuh.fit.postservice.infrastructure.client.media.dto.MediaClientResponse;
 import iuh.fit.postservice.infrastructure.persistence.repository.CommentRepository;
+import iuh.fit.postservice.infrastructure.realtime.PostRealtimePublisher;
 import iuh.fit.postservice.infrastructure.persistence.repository.PostRepository;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -41,11 +44,15 @@ public class CreateCommentCommandHandler {
     CommentFeatureMapper commentFeatureMapper;
     KafkaTemplate<String, Object> kafkaTemplate;
     ReputationGuard reputationGuard;
+    BannedWordGuard bannedWordGuard;
     PostVisibilityService postVisibilityService;
+    PostRealtimePublisher realtimePublisher;
 
     @Transactional
     @CacheEvict(cacheNames = {"post-feed-v2", "post-user-feed-v2", "post-detail-v2"}, allEntries = true)
     public CreateCommentResult handle(CreateCommentCommand command) {
+        // Đặt trước mọi truy vấn DB để lời gọi sang ai-service không giữ kết nối cơ sở dữ liệu; từ chối trước khi tải media lên
+        bannedWordGuard.assertClean(command.getContent());
         reputationGuard.checkCanComment(command.getAuthorId());
         Post post = postRepository.findByIdAndDeletedFalse(command.getPostId())
                 .orElseThrow(() -> new BusinessException(PostServiceErrorCode.POST_NOT_FOUND));
@@ -98,6 +105,19 @@ public class CreateCommentCommandHandler {
         post.setCommentCount(realCommentCount);
         post.setLastActivityAt(java.time.LocalDateTime.now());
         postRepository.save(post);
+
+        // Thời gian thực: phát qua Redis sau khi commit để mọi người đang xem bài/phòng live thấy ngay
+        Map<String, Object> realtimeEvent = new LinkedHashMap<>();
+        realtimeEvent.put("event", "COMMENT_CREATED");
+        realtimeEvent.put("postId", post.getId().toString());
+        realtimeEvent.put("commentId", savedComment.getId().toString());
+        realtimeEvent.put("parentCommentId", parent != null ? parent.getId().toString() : null);
+        realtimeEvent.put("authorId", command.getAuthorId().toString());
+        realtimeEvent.put("content", savedComment.getContent());
+        realtimeEvent.put("mediaUrl", mediaUrl);
+        realtimeEvent.put("createdAt", savedComment.getCreatedAt() != null ? savedComment.getCreatedAt().toString() : java.time.LocalDateTime.now().toString());
+        realtimeEvent.put("commentCount", realCommentCount);
+        realtimePublisher.publishAfterCommit(PostRealtimePublisher.COMMENT_CHANNEL, realtimeEvent);
 
         try {
             String snippet = command.getContent();

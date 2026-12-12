@@ -1,6 +1,11 @@
 server:
   port: ${SERVER_PORT:8082}
 
+# Cỡ pool kết nối DB. application-common.yaml (được import và ghi đè file này) đọc ${HIKARI_MAX_POOL_SIZE:2}, nên khai báo
+# spring.datasource.hikari.maximum-pool-size ở đây KHÔNG có tác dụng (pool thực tế chỉ 2). Biến môi trường vẫn ghi đè được.
+# Aiven cho tối đa 100 kết nối cho cả 11 service nên giữ ở mức vừa phải.
+HIKARI_MAX_POOL_SIZE: 8
+
 spring:
   application:
     name: post-service
@@ -11,6 +16,15 @@ spring:
       enabled: true
   config:
     import: classpath:application-common.yaml
+  cloud:
+    openfeign:
+      client:
+        config:
+          # Kiểm tra từ cấm của bình luận (BannedWordGuard) nằm trên đường đăng bình luận nên không được chờ lâu như mặc định
+          # (đọc 60 giây): quá hạn thì cho bình luận đi qua. Khóa cấu hình là contextId của Feign client.
+          moderationTextClient:
+            connect-timeout: 1000
+            read-timeout: 3000
   cache:
     redis:
       # Viewer-specific feed data. Short TTL limits stale friendship visibility;
@@ -38,6 +52,10 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD:root}
     # Cỡ pool riêng của post-service: xem PostDataSourcePoolConfig (POST_HIKARI_MAX_POOL_SIZE); khai ở đây sẽ bị application-common.yaml ghi đè
   jpa:
+    # Mặc định Spring giữ kết nối DB của lần truy vấn JPA đầu tiên đến hết request (kể cả lúc chờ Gemini / gọi service khác).
+    # Tìm kiếm bài viết còn dùng JdbcTemplate (xin thêm kết nối thứ hai) nên vài request đồng thời là cạn pool và kẹt đến hết
+    # connection-timeout 30 giây. Tắt open-in-view: mỗi truy vấn tự mượn và trả kết nối.
+    open-in-view: false
     hibernate:
       ddl-auto: ${JPA_DDL_AUTO:update}
     show-sql: false
@@ -45,6 +63,8 @@ spring:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: true
+        # Nạp collection EAGER (hashtag, allowedUserIds, taggedUserIds) theo lô thay vì N+1; bảng tin xếp hạng
+        # (findRankingCandidates, tối đa 400 bài) giảm từ ~9s xuống ~1s khi CSDL ở cloud.
         default_batch_fetch_size: 50
         jdbc:
           batch_size: 50

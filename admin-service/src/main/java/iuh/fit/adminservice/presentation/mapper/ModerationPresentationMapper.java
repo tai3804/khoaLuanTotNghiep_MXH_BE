@@ -15,6 +15,7 @@ import iuh.fit.adminservice.application.features.report.queries.get_report_detai
 import iuh.fit.adminservice.application.features.report.queries.get_reports.GetReportsResult;
 import iuh.fit.commonframework.application.dto.PagedResponse;
 import org.mapstruct.Mapper;
+import org.mapstruct.Mapping;
 import org.mapstruct.ReportingPolicy;
 
 import java.util.List;
@@ -35,6 +36,9 @@ public interface ModerationPresentationMapper {
 
     ReportResponse toResponse(GetReportDetailResult result);
 
+    // Thực thể Report giữ khoá chính ở trường id; không ánh xạ rõ ràng thì reportId luôn là null (danh sách "báo cáo của tôi"
+    // trả reportId=null, giao diện trùng khoá và không thể kháng cáo vì thiếu mã báo cáo)
+    @Mapping(source = "id", target = "reportId")
     ReportResponse toResponse(Report report);
 
     List<ReportResponse> toReportResponseList(List<GetReportsResult> results);

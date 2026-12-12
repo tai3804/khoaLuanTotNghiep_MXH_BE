@@ -15,6 +15,21 @@ public class VietnameseTextNormalizer {
     private static final Pattern NUMBER_WITH_UNIT = Pattern.compile(
             "\\d+(?:h|m|k|g|kg|km|cm|mm|ml|l|s|ms|gb|mb|kb|tb|hz|khz|mhz|ghz|w|kw|v|a|p|d|x|tr|px|fps|dpi)");
 
+    /** Mention kiểu markdown "@[Tên](mã)" (mã có thể vắng). */
+    private static final Pattern MARKDOWN_MENTION = Pattern.compile("@\\[[^\\]]+\\](?:\\([a-zA-Z0-9_\\-]+\\))?");
+    /** Mention thô "@Tên" / "@mã". */
+    private static final Pattern PLAIN_MENTION = Pattern.compile("@[\\p{L}\\p{N}_]+");
+
+    /**
+     * Bỏ các mention (@[Tên](mã) và @Tên) khỏi văn bản trước khi kiểm duyệt từ khóa: tên người được nhắc không phải
+     * lời của người viết, nên không được làm người viết bị chặn hay gắn cờ chỉ vì tên bạn bè trùng một từ cấm.
+     */
+    public String stripMentions(String text) {
+        if (text == null) return "";
+        String withoutMarkdown = MARKDOWN_MENTION.matcher(text).replaceAll(" ");
+        return PLAIN_MENTION.matcher(withoutMarkdown).replaceAll(" ");
+    }
+
     /**
      * Chuẩn hóa văn bản:
      * 1. Chuyển Unicode sang NFC (để "ồ" gõ kiểu tổ hợp hay dựng sẵn đều giống nhau)

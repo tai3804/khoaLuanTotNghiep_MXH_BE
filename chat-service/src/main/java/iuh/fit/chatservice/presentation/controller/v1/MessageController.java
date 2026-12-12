@@ -73,6 +73,9 @@ public class MessageController {
     public ResponseEntity<ApiResponse<MessageResponse>> sendMessage(
             @PathVariable UUID conversationId,
             @Valid @RequestBody SendMessageRequest request) {
+        if (!request.isSendableByClient()) {
+            throw new BusinessException(iuh.fit.commonframework.application.exception.ErrorCode.INVALID_INPUT);
+        }
         UUID currentUserId = getCurrentUserId();
         SendMessageCommand command = chatPresentationMapper.toSendMessageCommand(request, conversationId, currentUserId);
         SendMessageResult result = sendMessageCommandHandler.handle(command);
