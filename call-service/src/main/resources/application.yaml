@@ -48,11 +48,21 @@ eureka:
   instance:
     prefer-ip-address: true
 
-# WebRTC: STUN để tìm địa chỉ công khai, TURN (coturn) để trung chuyển khi không nối thẳng được.
-# TURN_SECRET phải trùng static-auth-secret của coturn; để trống thì chỉ dùng STUN.
+# WebRTC: STUN để tìm địa chỉ công khai, TURN để trung chuyển khi hai máy không nối thẳng được (4G/CGNAT, NAT đối xứng, tường lửa).
+# Nguồn TURN, ưu tiên từ trên xuống (nguồn nào để trống thì bỏ qua; lỗi thì chuyển nguồn kế tiếp; hết nguồn thì chỉ dùng STUN):
+#   1. Cloudflare Realtime TURN: CLOUDFLARE_TURN_KEY_ID + CLOUDFLARE_TURN_API_TOKEN (không cần mở cổng, hợp backend sau Cloudflare Tunnel).
+#   2. Tài khoản tĩnh của nhà cung cấp bất kỳ: TURN_URLS + TURN_USERNAME + TURN_CREDENTIAL.
+#   3. coturn tự chạy: TURN_URLS + TURN_SECRET (phải trùng static-auth-secret của coturn).
 webrtc:
   stun-urls: ${WEBRTC_STUN_URLS:stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302}
   turn:
     urls: ${TURN_URLS:}
     secret: ${TURN_SECRET:}
+    username: ${TURN_USERNAME:}
+    credential: ${TURN_CREDENTIAL:}
     ttl-seconds: ${TURN_TTL_SECONDS:43200}
+    managed-ttl-seconds: ${TURN_MANAGED_TTL_SECONDS:86400}   # hiệu lực mỗi lần xin credential từ nhà cung cấp (Cloudflare)
+    cloudflare:
+      key-id: ${CLOUDFLARE_TURN_KEY_ID:}
+      api-token: ${CLOUDFLARE_TURN_API_TOKEN:}               # "TURN key secret" lúc tạo key, KHÔNG phải API token của tài khoản
+      api-base: ${CLOUDFLARE_TURN_API_BASE:https://rtc.live.cloudflare.com}
