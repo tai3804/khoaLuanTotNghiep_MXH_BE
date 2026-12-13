@@ -57,18 +57,19 @@ Gateway còn: chặn `/api/v1/internal/**` và `/api/v1/ai/embeddings` từ bên
 
 ## Giới hạn tần suất (rate limiting) và các biến RATE_LIMIT_*
 
-Gateway dùng thuật toán token bucket trong bộ nhớ của tiến trình gateway (không dùng Redis), chia bốn nhóm. Mỗi request tốn 1 token; hết token trả HTTP 429. Giá trị mặc định:
+Gateway dùng thuật toán token bucket trong bộ nhớ của tiến trình gateway (không dùng Redis), chia các nhóm dưới đây. Mỗi request tốn 1 token (riêng nhóm LOGIN: đăng nhập đúng thì đầy lại, lỗi phía server thì hoàn lại token); hết token trả HTTP 429. Giá trị mặc định:
 
 | Nhóm | Áp dụng cho | Dung lượng | Nạp 1 token mỗi |
 |---|---|---|---|
-| AUTH | `/api/v1/auth/login`, `/register`, `/forgot-password`, `/mfa` | 5 | 30 giây |
-| AI | `/api/v1/ai` | 5 | 10 giây |
-| MUTATION | POST/PUT/PATCH/DELETE tới `/api/v1/posts`, `/media`, `/groups`, `/comments` | 10 | 30 giây |
+| LOGIN | `/api/v1/auth/login`, `/mfa/verify` (chỉ tính lần thất bại) | 5 | 30 giây |
+| AUTH | `/api/v1/auth/register`, `/forgot-password`, `/password`, `/mfa` còn lại | 25 | 6 giây |
+| AI | `/api/v1/ai` (trừ GET) | 20 | 3 giây |
+| MUTATION | POST/PUT/PATCH/DELETE tới `/api/v1/posts`, `/media`, `/groups`, `/comments` | 60 | 1 giây |
 | GENERAL | mọi request còn lại | 300 | khoảng 30 token mỗi giây |
 
-Biến cấu hình: `RATE_LIMIT_ENABLED` (true/false), `RATE_LIMIT_AUTH_CAPACITY`, `RATE_LIMIT_AUTH_REFILL_SECONDS`, `RATE_LIMIT_AI_CAPACITY`, `RATE_LIMIT_AI_REFILL_SECONDS`, `RATE_LIMIT_MUTATION_CAPACITY`, `RATE_LIMIT_MUTATION_REFILL_SECONDS`, `RATE_LIMIT_GENERAL_CAPACITY`, `RATE_LIMIT_GENERAL_REFILL_SECONDS`. Nhóm AUTH chỉ tính theo IP; các nhóm khác tính theo dấu vân tay của token, kèm bucket chặn theo IP có hạn mức gấp 5 lần. IP thật lấy từ `X-Forwarded-For` theo thuộc tính `rate-limit.trusted-proxy-hops` (mặc định 1, đặt 0 để bỏ qua). Request OPTIONS, WebSocket và `/actuator` không bị giới hạn.
+Biến cấu hình: `RATE_LIMIT_ENABLED` (true/false), `RATE_LIMIT_AUTH_CAPACITY`, `RATE_LIMIT_AUTH_REFILL_SECONDS`, `RATE_LIMIT_AI_CAPACITY`, `RATE_LIMIT_AI_REFILL_SECONDS`, `RATE_LIMIT_MUTATION_CAPACITY`, `RATE_LIMIT_MUTATION_REFILL_SECONDS`, `RATE_LIMIT_GENERAL_CAPACITY`, `RATE_LIMIT_GENERAL_REFILL_SECONDS`. Nhóm LOGIN và AUTH chỉ tính theo IP (LOGIN có thêm trần 25 request, nạp 1 mỗi 6 giây); các nhóm khác tính theo dấu vân tay của token, kèm bucket chặn theo IP có hạn mức gấp 5 lần. IP thật lấy từ `X-Forwarded-For` theo thuộc tính `rate-limit.trusted-proxy-hops` (mặc định 1, đặt 0 để bỏ qua). Request OPTIONS, WebSocket và `/actuator` không bị giới hạn.
 
-Khi vượt hạn mức, client nhận HTTP 429 cùng các header `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` và nội dung "Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ N giây trước khi thử lại." Lưu ý: `.env.example` còn liệt kê tên cũ `RATE_LIMIT_*_PER_MINUTE` và `RATE_LIMIT_RETRY_AFTER_SECONDS`; gateway không đọc các tên này.
+Khi vượt hạn mức, client nhận HTTP 429 cùng các header `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` và nội dung "Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ N giây trước khi thử lại."
 
 ## Xác thực JWT RS256 và phân quyền
 
@@ -92,7 +93,7 @@ Khi Redis không truy cập được (theo mã `common-framework` hiện tại, 
 
 Redis (cổng 6379, cấu hình `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_SSL_ENABLED`) được dùng cho:
 - Thu hồi token: khóa `auth-service:user:token_version:{userId}` (xem mục trên).
-- Mã OTP và phiên tạm của auth-service: OTP đăng ký, OTP quên mật khẩu, phiên và OTP của MFA, bộ đếm đăng nhập sai (`auth:login_failed:`; mặc định khóa tạm 15 phút sau 5 lần sai, đổi bằng `AUTH_MAX_FAILED_LOGIN_ATTEMPTS`, `AUTH_FAILED_LOGIN_LOCKOUT_MINUTES`).
+- Mã OTP và phiên tạm của auth-service: OTP đăng ký, OTP quên mật khẩu, phiên và OTP của MFA, bộ đếm đăng nhập sai (`auth:login_failed:`; mặc định từ lần sai thứ 5 phải chờ 30 giây giữa mỗi lần thử, bộ đếm nhớ 15 phút, đổi bằng `AUTH_MAX_FAILED_LOGIN_ATTEMPTS`, `AUTH_FAILED_LOGIN_LOCKOUT_MINUTES`).
 - Bộ nhớ đệm Spring Cache của post-service (mặc định sống 30 giây) và bản chụp bảng tin đã xếp hạng (15 phút); Redis lỗi thì tính lại từ cơ sở dữ liệu, không làm lỗi request.
 - Bộ nhớ đệm gợi ý kết bạn của user-service (3 phút).
 - Trạng thái trực tuyến của người dùng do chat-service ghi.
@@ -185,7 +186,7 @@ media-service chỉ lưu tệp trên AWS S3 (không có lưu trữ cục bộ). 
 
 ## Cấu hình môi trường và file .env
 
-`common-framework` có `DotenvEnvironmentPostProcessor` tự nạp file `.env` khi dịch vụ khởi động, tìm ở thư mục làm việc rồi tới thư mục cha (nên chạy từ thư mục module vẫn thấy `.env` ở gốc backend); api-gateway có bản nạp riêng, eureka-server không nạp. Biến hệ điều hành được ưu tiên hơn `.env`. File `.env` bị gitignore; `.env.example` là mẫu (chưa cập nhật tên biến RATE_LIMIT_*).
+`common-framework` có `DotenvEnvironmentPostProcessor` tự nạp file `.env` khi dịch vụ khởi động, tìm ở thư mục làm việc rồi tới thư mục cha (nên chạy từ thư mục module vẫn thấy `.env` ở gốc backend); api-gateway có bản nạp riêng, eureka-server không nạp. Biến hệ điều hành được ưu tiên hơn `.env`. File `.env` bị gitignore; `.env.example` là mẫu.
 
 Các nhóm biến quan trọng (không ghi giá trị bí mật):
 - Hạ tầng: `EUREKA_SERVER_URL`, `KAFKA_BOOTSTRAP_SERVERS`, `REDIS_*`, `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `JPA_DDL_AUTO`.
@@ -228,7 +229,7 @@ Java 21 và Spring Boot 4.1.0 (Spring Cloud 2025.1.2), không phải Spring Boot
 
 ### Vì sao tôi nhận lỗi 429 "Bạn đang gửi yêu cầu quá nhanh"?
 
-Gateway giới hạn tần suất theo nhóm AUTH, AI, MUTATION, GENERAL. Mặc định nhóm AUTH chỉ 5 yêu cầu rồi nạp 1 mỗi 30 giây, nhóm AI 5 và 1 mỗi 10 giây, nhóm MUTATION 10 và 1 mỗi 30 giây, nhóm GENERAL 300. Chờ đúng số giây trong `Retry-After`, hoặc chỉnh các biến `RATE_LIMIT_*_CAPACITY` và `RATE_LIMIT_*_REFILL_SECONDS` rồi khởi động lại gateway; `RATE_LIMIT_ENABLED=false` tắt hẳn.
+Gateway giới hạn tần suất theo nhóm AUTH, AI, MUTATION, GENERAL. Mặc định đăng nhập sai được 5 lần rồi 1 lần mỗi 30 giây, nhóm AUTH còn lại 25 yêu cầu rồi nạp 1 mỗi 6 giây, nhóm AI 20 và 1 mỗi 3 giây, nhóm MUTATION 60 và 1 mỗi giây, nhóm GENERAL 300. Chờ đúng số giây trong `Retry-After`, hoặc chỉnh các biến `RATE_LIMIT_*_CAPACITY` và `RATE_LIMIT_*_REFILL_SECONDS` rồi khởi động lại gateway; `RATE_LIMIT_ENABLED=false` tắt hẳn.
 
 ### Redis tắt thì điều gì xảy ra với đăng nhập?
 

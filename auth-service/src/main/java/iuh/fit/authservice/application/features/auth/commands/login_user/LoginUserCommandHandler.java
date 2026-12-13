@@ -45,6 +45,8 @@ public class LoginUserCommandHandler {
     MfaEmailCodeService mfaEmailCodeService;
     RedisCacheService redisCacheService;
 
+    static final Duration LOGIN_COOLDOWN = Duration.ofSeconds(30);
+
     @NonFinal
     @Value("${AUTH_MAX_FAILED_LOGIN_ATTEMPTS:5}")
     int maxFailedLoginAttempts;
@@ -58,16 +60,16 @@ public class LoginUserCommandHandler {
         String rawIdentifier = command.getEmail() != null ? command.getEmail().trim() : "";
         String normalizedEmail = rawIdentifier.toLowerCase();
         String failedKey = "auth:login_failed:" + normalizedEmail;
+        String cooldownKey = "auth:login_cooldown:" + normalizedEmail;
 
         int maxAttempts = maxFailedLoginAttempts > 0 ? maxFailedLoginAttempts : 5;
         Duration lockoutDuration = Duration.ofMinutes(failedLoginLockoutMinutes > 0 ? failedLoginLockoutMinutes : 15);
 
-        // 1. Kiểm tra tài khoản có đang bị khóa tạm thời do nhập sai quá số lần không
+        // 1. Đã sai đủ số lần thì mỗi 30 giây chỉ được thử một lần
+        // shortcut: check-then-set không nguyên tử, request song song có thể lọt (gateway vẫn chặn theo IP); cần chặt hơn thì dùng SETNX
         try {
-            Integer failedCount = redisCacheService.get(failedKey, Integer.class);
-            if (failedCount != null && failedCount >= maxAttempts) {
-                log.warn("[BruteForceGuard] Chặn đăng nhập do vượt quá số lần thử: email={}, count={}, max={}",
-                        normalizedEmail, failedCount, maxAttempts);
+            if (redisCacheService.hasKey(cooldownKey)) {
+                log.warn("[BruteForceGuard] Chặn đăng nhập trong thời gian chờ: email={}", normalizedEmail);
                 throw new BusinessException(AuthErrorCode.TOO_MANY_LOGIN_ATTEMPTS);
             }
         } catch (BusinessException be) {
@@ -96,8 +98,9 @@ public class LoginUserCommandHandler {
                     redisCacheService.set(failedKey, 1, lockoutDuration);
                 }
                 if (attempts != null && attempts >= maxAttempts) {
-                    log.warn("[BruteForceGuard] Khóa tạm thời tài khoản {} trong {} phút do sai mật khẩu {} lần",
-                            normalizedEmail, lockoutDuration.toMinutes(), maxAttempts);
+                    log.warn("[BruteForceGuard] Sai mật khẩu {} lần, tài khoản {} phải chờ {} giây",
+                            attempts, normalizedEmail, LOGIN_COOLDOWN.toSeconds());
+                    redisCacheService.set(cooldownKey, 1, LOGIN_COOLDOWN);
                     throw new BusinessException(AuthErrorCode.TOO_MANY_LOGIN_ATTEMPTS);
                 }
             } catch (BusinessException be) {
@@ -111,6 +114,7 @@ public class LoginUserCommandHandler {
         // 3. Đăng nhập thành công -> Xóa bộ đếm nhập sai
         try {
             redisCacheService.delete(failedKey);
+            redisCacheService.delete(cooldownKey);
         } catch (Exception ignored) {}
 
         if (user.isMfaEnabled()) {

@@ -118,7 +118,7 @@ KLTN Social giới hạn các thao tác nhạy cảm để chống dò mật kh�
 - Gửi mã OTP đăng ký hoặc quên mật khẩu: phải cách nhau ít nhất 60 giây, nếu không hiện "Vui lòng chờ ít nhất 60 giây trước khi yêu cầu gửi lại mã OTP mới."
 - Nhập sai OTP (đăng ký hoặc đặt lại mật khẩu) 5 lần: mã bị hủy, hiện "Bạn đã nhập sai quá số lần cho phép, vui lòng yêu cầu mã mới".
 - Nhập sai mã 2FA 5 lần: phiên 2FA bị hủy, phải đăng nhập lại.
-- Gửi yêu cầu quá nhanh: các thao tác đăng nhập, đăng ký (gửi OTP, xác thực OTP, hoàn tất) và 2FA được tính theo địa chỉ IP; mặc định tối đa 5 yêu cầu liên tiếp rồi nạp lại 1 yêu cầu mỗi 30 giây (quản trị có thể cấu hình khác). Vượt giới hạn hiện "Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ N giây trước khi thử lại." (N là số giây phải chờ).
+- Gửi yêu cầu quá nhanh: các thao tác đăng nhập, đăng ký (gửi OTP, xác thực OTP, hoàn tất), quên mật khẩu và 2FA được tính theo địa chỉ IP (quản trị có thể cấu hình khác). Đăng nhập và nhập mã 2FA khi đăng nhập chỉ tính các lần sai: tối đa 5 lần liên tiếp rồi mỗi 30 giây được thử 1 lần, đăng nhập đúng thì được đầy lại 5 lượt (nhưng vẫn có trần khoảng 25 yêu cầu liên tiếp). Đăng ký, quên mật khẩu, cài đặt 2FA: mặc định 25 yêu cầu liên tiếp rồi nạp lại 1 yêu cầu mỗi 6 giây. Vượt giới hạn hiện "Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ N giây trước khi thử lại." (N là số giây phải chờ).
 
 ## Trạng thái tài khoản: bị cấm, bị khóa, khóa do điểm uy tín
 
@@ -158,7 +158,7 @@ Giao diện web hiện chưa có biểu mẫu đổi mật khẩu. Cách thực 
 
 ### Đăng nhập sai mật khẩu nhiều lần thì bị gì?
 
-Sai mật khẩu 5 lần, tài khoản bị khóa đăng nhập tạm thời tối đa 15 phút và báo "Tài khoản tạm thời bị khóa 15 phút do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau." Hết thời gian chờ bạn thử lại; nếu quên mật khẩu hãy dùng "Quên mật khẩu?".
+Sai mật khẩu dưới 5 lần bạn được thử lại ngay. Từ lần sai thứ 5, mỗi 30 giây chỉ được thử một lần và hiện "Bạn đã nhập sai mật khẩu nhiều lần. Vui lòng chờ 30 giây rồi thử lại." Đăng nhập đúng thì bộ đếm về 0; nếu quên mật khẩu hãy dùng "Quên mật khẩu?".
 
 ### Tôi có thể đăng nhập bằng tên đăng nhập hoặc số điện thoại không?
 

@@ -35,11 +35,11 @@ import java.util.concurrent.TimeUnit;
  * - RATE_LIMIT_ENABLED (true/false)
  * - RATE_LIMIT_AUTH_CAPACITY (mặc định 5)
  * - RATE_LIMIT_AUTH_REFILL_SECONDS (mặc định 30s nạp 1 token)
- * - RATE_LIMIT_MUTATION_CAPACITY (mặc định 10)
- * - RATE_LIMIT_MUTATION_REFILL_SECONDS (mặc định 30s nạp 1 token)
- * - RATE_LIMIT_AI_CAPACITY (mặc định 5)
- * - RATE_LIMIT_AI_REFILL_SECONDS (mặc định 10s nạp 1 token)
- * - RATE_LIMIT_GENERAL_CAPACITY (mặc định 60)
+ * - RATE_LIMIT_MUTATION_CAPACITY (mặc định 60)
+ * - RATE_LIMIT_MUTATION_REFILL_SECONDS (mặc định 1s nạp 1 token)
+ * - RATE_LIMIT_AI_CAPACITY (mặc định 20)
+ * - RATE_LIMIT_AI_REFILL_SECONDS (mặc định 3s nạp 1 token)
+ * - RATE_LIMIT_GENERAL_CAPACITY (mặc định 300)
  * - RATE_LIMIT_GENERAL_REFILL_SECONDS (mặc định 1s nạp 1 token)
  */
 @Component
@@ -56,16 +56,16 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
     @Value("${rate-limit.auth-refill-seconds:30}")
     private int authRefillSeconds;
 
-    @Value("${rate-limit.ai-capacity:5}")
+    @Value("${rate-limit.ai-capacity:20}")
     private int aiCapacity;
 
-    @Value("${rate-limit.ai-refill-seconds:10}")
+    @Value("${rate-limit.ai-refill-seconds:3}")
     private int aiRefillSeconds;
 
-    @Value("${rate-limit.mutation-capacity:10}")
+    @Value("${rate-limit.mutation-capacity:60}")
     private int mutationCapacity;
 
-    @Value("${rate-limit.mutation-refill-seconds:30}")
+    @Value("${rate-limit.mutation-refill-seconds:1}")
     private int mutationRefillSeconds;
 
     @Value("${rate-limit.general-capacity:300}")
@@ -132,12 +132,15 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
         // rơi vào bucket mới (né giới hạn và làm phình bộ nhớ). Hai biện pháp:
         //  - nhóm "auth" (đăng nhập, đăng ký, quên mật khẩu, MFA) chỉ tính theo IP, không tin token;
         //  - các nhóm khác thêm một bucket chặn theo IP với hạn mức rộng hơn, kiểm tra TRƯỚC khi tạo bucket theo token.
-        boolean perIpOnly = "auth".equals(config.category());
+        // Nhóm "login" (đăng nhập, xác minh 2FA): chỉ lần thử thất bại mới mất token, đăng nhập đúng thì đầy lại xô
+        boolean isLogin = "login".equals(config.category());
+        boolean perIpOnly = isLogin || "auth".equals(config.category());
         String bearerToken = perIpOnly ? null : extractBearerToken(request);
         String clientKey = bearerToken != null ? "user:" + tokenFingerprint(bearerToken) : "ip:" + clientIp;
         String bucketKey = config.category() + ":" + clientKey;
 
-        if (bearerToken != null) {
+        // Với "login", bucket chặn theo IP còn giới hạn cả lần đăng nhập thành công (mỗi lần có thể gửi một email OTP)
+        if (bearerToken != null || isLogin) {
             BucketConfig guard = new BucketConfig(config.category() + "-ipguard",
                     config.capacity() * IP_GUARD_FACTOR, config.refillSeconds() / IP_GUARD_FACTOR);
             ConsumptionResult guardResult = getOrCreateBucket(guard.category() + ":ip:" + clientIp, guard).tryConsume(1.0);
@@ -146,7 +149,8 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
             }
         }
 
-        ConsumptionResult result = getOrCreateBucket(bucketKey, config).tryConsume(1.0);
+        TokenBucket bucket = getOrCreateBucket(bucketKey, config);
+        ConsumptionResult result = bucket.tryConsume(1.0);
 
         // 4. Nếu vượt quá hạn mức, trả về HTTP 429 Too Many Requests
         if (!result.allowed()) {
@@ -163,7 +167,18 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
             return Mono.empty();
         });
 
-        return chain.filter(exchange);
+        if (!isLogin) {
+            return chain.filter(exchange);
+        }
+        // Token đã trừ trước (chặn được dò song song). Thành công: xoá các lần sai cũ. Lỗi phía server: hoàn lại 1 token
+        return chain.filter(exchange)
+                .doOnSuccess(done -> {
+                    var status = exchange.getResponse().getStatusCode();
+                    if (status == null) return;
+                    if (status.is2xxSuccessful()) bucket.reset();
+                    else if (!status.is4xxClientError()) bucket.refund();
+                })
+                .doOnError(error -> bucket.refund());
     }
 
     private TokenBucket getOrCreateBucket(String key, BucketConfig config) {
@@ -196,14 +211,18 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
     }
 
     private BucketConfig resolveBucketConfig(String path, HttpMethod method) {
-        if (path.startsWith("/api/v1/auth/login")
-                || path.startsWith("/api/v1/auth/register")
+        if (path.startsWith("/api/v1/auth/login") || path.startsWith("/api/v1/auth/mfa/verify")) {
+            return new BucketConfig("login", authCapacity, authRefillSeconds);
+        }
+
+        if (path.startsWith("/api/v1/auth/register")
                 || path.startsWith("/api/v1/auth/forgot-password")
                 // Đường thật của quên/đặt lại mật khẩu là /auth/password/{forgot,reset}; trước đây rơi vào nhóm general (300 lần)
                 // nên không chặn được việc spam email OTP hay đoán mã đặt lại
                 || path.startsWith("/api/v1/auth/password")
                 || path.startsWith("/api/v1/auth/mfa")) {
-            return new BucketConfig("auth", authCapacity, authRefillSeconds);
+            // Đăng ký, quên mật khẩu, cài 2FA: nới gấp 5 lần đăng nhập (auth-service đã giới hạn gửi và nhập OTP theo email)
+            return new BucketConfig("auth", authCapacity * IP_GUARD_FACTOR, (double) authRefillSeconds / IP_GUARD_FACTOR);
         }
 
         // Hạn mức AI chỉ dành cho request gọi Gemini (POST tóm tắt, trợ lý, kiểm duyệt...). Các GET của ai-service chỉ đọc DB
@@ -347,6 +366,14 @@ public class RateLimitingGlobalFilter implements GlobalFilter, Ordered {
                 tokens = Math.min(capacity, tokens + tokensToAdd);
                 lastRefillTimestamp = now;
             }
+        }
+
+        public synchronized void reset() {
+            tokens = capacity;
+        }
+
+        public synchronized void refund() {
+            tokens = Math.min(capacity, tokens + 1);
         }
 
         public synchronized boolean isIdleAndFull(long now, long maxIdleMs) {

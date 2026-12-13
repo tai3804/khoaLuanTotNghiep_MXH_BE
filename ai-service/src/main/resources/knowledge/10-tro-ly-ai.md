@@ -112,7 +112,7 @@ Máy chủ AI không lưu lại kết quả gợi ý, bản dịch hay câu tr�
 
 ## Giới hạn tần suất và khi AI không khả dụng
 
-Mọi yêu cầu AI (gợi ý, dịch, tóm tắt, chat, kiểm tra an toàn) bị giới hạn tần suất theo tài khoản và theo địa chỉ IP bằng cơ chế xô token. Mặc định trong mã nguồn: tối đa 5 yêu cầu liên tiếp, sau đó được nạp lại 1 yêu cầu mỗi 10 giây; môi trường triển khai có thể đặt khác (môi trường phát triển của dự án hiện đặt 30 yêu cầu, nạp 1 yêu cầu mỗi 2 giây). Vượt giới hạn, máy chủ trả mã 429 với thông báo "Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ N giây trước khi thử lại." và giao diện có thể chỉ hiện danh sách gợi ý trống hoặc lỗi chung.
+Mọi yêu cầu AI (gợi ý, dịch, tóm tắt, chat, kiểm tra an toàn) bị giới hạn tần suất theo tài khoản và theo địa chỉ IP bằng cơ chế xô token. Mặc định trong mã nguồn: tối đa 20 yêu cầu liên tiếp, sau đó được nạp lại 1 yêu cầu mỗi 3 giây; môi trường triển khai có thể đặt khác. Vượt giới hạn, máy chủ trả mã 429 với thông báo "Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ N giây trước khi thử lại." và giao diện có thể chỉ hiện danh sách gợi ý trống hoặc lỗi chung.
 
 Khi AI không khả dụng (chưa cấu hình khóa, mô hình lỗi, hết hạn mức hoặc quá thời gian), hệ thống dùng bộ xử lý dự phòng: gợi ý mẫu cho caption, hashtag, trả lời và tiểu sử; chỉnh sửa cơ bản (đổi teencode thông dụng, viết hoa đầu câu, thêm dấu câu) cho "Trau chuốt"; hai câu đầu cho tóm tắt theo yêu cầu; phản hồi theo luật cho chatbot. Với bản dịch, nếu lỗi bạn nhận thông báo không thể dịch. Kiểm duyệt tự động chuyển sang bộ lọc từ khóa. Tóm tắt tự động của bài dài bị bỏ qua nên bài không có bản tóm tắt lưu sẵn.
 

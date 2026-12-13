@@ -172,6 +172,62 @@ class RateLimitingGlobalFilterTest {
         assertEquals(3, blocked, "authCapacity = 3: 3 request cuối phải bị chặn dù phần tử đầu của X-Forwarded-For luôn khác");
     }
 
+    /** Gửi {@code times} request đăng nhập mà backend trả về {@code backendStatus}; trả về số request bị gateway chặn. */
+    private int loginTimes(int times, HttpStatus backendStatus, String ip) {
+        GatewayFilterChain chain = exchange -> {
+            exchange.getResponse().setStatusCode(backendStatus);
+            return Mono.empty();
+        };
+        int blocked = 0;
+        for (int i = 0; i < times; i++) {
+            MockServerWebExchange ex = MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/auth/login")
+                    .remoteAddress(new java.net.InetSocketAddress(ip, 6666))
+                    .build());
+            filter.filter(ex, chain).block();
+            if (ex.getResponse().getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) blocked++;
+        }
+        return blocked;
+    }
+
+    @Test
+    @DisplayName("Đăng nhập thành công không trừ lượt; chỉ lần sai mới trừ")
+    void successfulLoginsDoNotUseFailureBudget() {
+        assertEquals(0, loginTimes(10, HttpStatus.OK, "10.0.0.80"));
+        assertEquals(0, loginTimes(3, HttpStatus.UNAUTHORIZED, "10.0.0.80"), "Vẫn còn đủ 3 lần sai (authCapacity = 3)");
+        assertEquals(1, loginTimes(1, HttpStatus.UNAUTHORIZED, "10.0.0.80"));
+    }
+
+    @Test
+    @DisplayName("Đăng nhập đúng xoá các lần sai trước đó")
+    void successfulLoginResetsFailureBudget() {
+        loginTimes(3, HttpStatus.UNAUTHORIZED, "10.0.0.83");
+        assertEquals(1, loginTimes(1, HttpStatus.OK, "10.0.0.83"), "Hết lượt thì mật khẩu đúng cũng phải chờ");
+        loginTimes(2, HttpStatus.UNAUTHORIZED, "10.0.0.84");
+        loginTimes(1, HttpStatus.OK, "10.0.0.84");
+        assertEquals(0, loginTimes(3, HttpStatus.UNAUTHORIZED, "10.0.0.84"), "Được đủ 3 lần sai như mới");
+    }
+
+    @Test
+    @DisplayName("Đăng nhập thành công liên tục vẫn bị chặn bởi bucket theo IP rộng hơn")
+    void successfulLoginsAreStillBounded() {
+        assertTrue(loginTimes(20, HttpStatus.OK, "10.0.0.81") > 0, "authCapacity * 5 = 15 request");
+    }
+
+    @Test
+    @DisplayName("Đăng ký, quên mật khẩu, cài 2FA: hạn mức gấp 5 lần đăng nhập")
+    void otherAuthEndpointsAreLooser() {
+        GatewayFilterChain chain = exchange -> Mono.empty();
+        int blocked = 0;
+        for (int i = 0; i < 16; i++) {
+            MockServerWebExchange ex = MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/auth/register/send-otp")
+                    .remoteAddress(new java.net.InetSocketAddress("10.0.0.82", 7777))
+                    .build());
+            filter.filter(ex, chain).block();
+            if (ex.getResponse().getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) blocked++;
+        }
+        assertEquals(1, blocked, "authCapacity = 3 nên được 15 request");
+    }
+
     private static MockServerWebExchange postAs(String path, String token, String ip) {
         MockServerHttpRequest req = MockServerHttpRequest.post(path)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
