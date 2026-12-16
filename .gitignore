@@ -11,3 +11,6 @@ env
 *.env
 .vscode/
 
+# Trạng thái tự triển khai trên máy chủ
+.deployed
+.failed

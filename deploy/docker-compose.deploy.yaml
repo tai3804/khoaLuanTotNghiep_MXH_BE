@@ -1,0 +1,63 @@
+# Phần ghi đè khi chạy trên VPS (deploy/setup.sh đã gọi sẵn):
+#   docker compose -f docker-compose.yaml -f deploy/docker-compose.deploy.yaml up -d
+# Database ở Aiven (AIVEN_DB_HOST/PORT trong .env): mỗi service một database riêng trên cùng máy chủ.
+# Chỉ gateway mở cổng, và chỉ ở 127.0.0.1 để Cloudflare Tunnel trên cùng máy đọc vào.
+services:
+  auth-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/auth_db?sslmode=require
+  post-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/post_db?sslmode=require
+  notification-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/notification_db?sslmode=require
+  media-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/media_db?sslmode=require
+  user-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/user_db?sslmode=require
+  call-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/call_db?sslmode=require
+  chat-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/chat_db?sslmode=require
+  feed-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/feed_db?sslmode=require
+  admin-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/admin_db?sslmode=require
+  ai-service:
+    ports: !reset []
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${AIVEN_DB_HOST:?}:${AIVEN_DB_PORT:?}/ai_db?sslmode=require
+  redis:
+    ports: !reset []
+  kafka:
+    ports: !reset []
+  eureka-server:
+    ports: !reset []
+  api-gateway:
+    ports: !override
+      - "127.0.0.1:8080:8080"
+
+  redis-insight:
+    profiles: [dev]
+  kafka-ui:
+    profiles: [dev]
+  zipkin:
+    profiles: [dev]
+  coturn:
+    profiles: [dev]
