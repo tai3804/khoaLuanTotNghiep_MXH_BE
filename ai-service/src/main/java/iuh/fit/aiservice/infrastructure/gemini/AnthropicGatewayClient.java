@@ -67,7 +67,7 @@ public class AnthropicGatewayClient {
     private String apiKey;
 
     /** Model cho việc cần chất lượng: trò chuyện, viết lại, dịch, tóm tắt. */
-    @Value("${ai.llm.gateway.model:gemini-4-carbon}")
+    @Value("${ai.llm.gateway.model:gemini-4-hydrogen}")
     private String model;
 
     /** Model rẻ cho việc chạy nhiều lần: kiểm duyệt bài viết/bình luận/ảnh. */

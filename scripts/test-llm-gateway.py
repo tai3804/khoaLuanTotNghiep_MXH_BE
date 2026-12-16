@@ -49,8 +49,9 @@ def main() -> int:
     url = endpoint(env.get("LLM_GATEWAY_URL", "https://1gw.gwai.cloud"))
     models = sys.argv[1:] or [
         env.get("LLM_GATEWAY_FAST_MODEL", "gemini-4-hydrogen"),
-        env.get("LLM_GATEWAY_MODEL", "gemini-4-carbon"),
+        env.get("LLM_GATEWAY_MODEL", "gemini-4-hydrogen"),
     ]
+    models = list(dict.fromkeys(models))  # hai biến trùng model thì chỉ thử một lần
     print(f"Cổng: {url}")
     print(f"Key : có ({len(key)} ký tự, bắt đầu '{key[:7]}...')\n")
 
