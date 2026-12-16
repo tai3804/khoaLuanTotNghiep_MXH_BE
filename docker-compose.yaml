@@ -21,6 +21,8 @@ x-spring-service: &spring-service
     - redis
 
 x-container-addresses: &container-addresses
+  # Giờ lưu và trả về không kèm múi giờ, trình duyệt đọc theo giờ VN: container chạy UTC thì bài vừa đăng hiện "7 giờ trước"
+  TZ: Asia/Ho_Chi_Minh
   EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
   KAFKA_BOOTSTRAP_SERVERS: kafka:29092
   REDIS_HOST: redis
