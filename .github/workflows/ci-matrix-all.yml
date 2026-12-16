@@ -25,7 +25,7 @@ jobs:
       - name: Build & Install common-framework
         run: |
           chmod +x ./common-framework/mvnw
-          ./common-framework/mvnw -f common-framework/pom.xml clean install -DskipTests
+          ./common-framework/mvnw -f common-framework/pom.xml clean install -DskipTests || { sleep 30; ./common-framework/mvnw -f common-framework/pom.xml clean install -DskipTests; }  # tải thư viện thỉnh thoảng lỗi: thử lại một lần
 
   build-services:
     name: Build Service (${{ matrix.service }})
@@ -74,7 +74,7 @@ jobs:
         if: matrix.service != 'eureka-server' && matrix.service != 'api-gateway'
         run: |
           chmod +x ./common-framework/mvnw
-          ./common-framework/mvnw -f common-framework/pom.xml clean install -DskipTests
+          ./common-framework/mvnw -f common-framework/pom.xml clean install -DskipTests || { sleep 30; ./common-framework/mvnw -f common-framework/pom.xml clean install -DskipTests; }  # tải thư viện thỉnh thoảng lỗi: thử lại một lần
 
       - name: Compile & Package Service
         run: |
