@@ -117,7 +117,8 @@ public class CreatePostCommandHandler {
             if (command.getPoll() != null) {
                 post.setPollData(iuh.fit.postservice.application.util.PostPollHelper.buildPollJson(command.getPoll()));
             } else if (command.getPollJson() != null && !command.getPollJson().isBlank()) {
-                post.setPollData(command.getPollJson().trim());
+                post.setPollData(iuh.fit.postservice.application.util.PostPollHelper
+                        .buildPollJsonFromRequestJson(command.getPollJson().trim()));
             }
         }
 

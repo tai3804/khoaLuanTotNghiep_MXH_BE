@@ -85,8 +85,10 @@ public class JoinCallCommandHandler {
 
         // Broadcast real viewer count to live room if session is associated with a post
         if (session.getConversationId() != null) {
+            // Người xem = những người đang kết nối, không tính chủ phòng (nếu không 1 người xem sẽ hiện thành 2)
             long connectedCount = allParticipants.stream()
                     .filter(p -> p.getStatus() == ParticipantStatus.CONNECTED)
+                    .filter(p -> !p.getUserId().equals(session.getHostUserId()))
                     .count();
             WebRtcSignalResponse countSignal = WebRtcSignalResponse.builder()
                     .callSessionId(session.getId())

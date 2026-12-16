@@ -1,7 +1,10 @@
 package iuh.fit.postservice.application.util;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import iuh.fit.postservice.domain.entities.PostPoll;
 import iuh.fit.postservice.presentation.dto.request.CreatePollRequest;
 import iuh.fit.postservice.presentation.dto.response.PostPollResponse;
@@ -13,7 +16,9 @@ import java.util.*;
 @Slf4j
 public class PostPollHelper {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    // findAndRegisterModules: cần cho Instant (closedAt) khi đọc/ghi bình chọn có hạn đóng
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper().findAndRegisterModules()
+            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     public static String buildPollJson(CreatePollRequest request) {
         if (request == null || request.getQuestion() == null || request.getQuestion().isBlank()) {
@@ -56,10 +61,53 @@ public class PostPollHelper {
         }
     }
 
+    /**
+     * Form đăng bài (multipart) gửi `pollJson` ở dạng của request: options là mảng chuỗi. Đổi sang dạng lưu trữ
+     * (options là các đối tượng có id/voteCount/voterIds) và kiểm tra hợp lệ như đường gửi JSON thường.
+     */
+    public static String buildPollJsonFromRequestJson(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) return null;
+        try {
+            CreatePollRequest request = OBJECT_MAPPER.readValue(rawJson, CreatePollRequest.class);
+            return buildPollJson(request);
+        } catch (Exception e) {
+            log.warn("Invalid pollJson from client, poll dropped: {}", e.getMessage());
+            return null;
+        }
+    }
+
     public static PostPoll fromJson(String pollData) {
         if (pollData == null || pollData.isBlank()) return null;
         try {
-            return OBJECT_MAPPER.readValue(pollData, PostPoll.class);
+            JsonNode root = OBJECT_MAPPER.readTree(pollData);
+            // Bài cũ đã lưu thô từ form với options là mảng chuỗi: đọc lại được bằng cách đổi sang dạng đối tượng.
+            JsonNode options = root.get("options");
+            if (root instanceof ObjectNode objectRoot && options != null && options.isArray()) {
+                boolean hasPlainText = false;
+                for (JsonNode option : options) {
+                    if (option.isTextual()) { hasPlainText = true; break; }
+                }
+                if (hasPlainText) {
+                    ArrayNode fixed = OBJECT_MAPPER.createArrayNode();
+                    int index = 1;
+                    for (JsonNode option : options) {
+                        if (option.isTextual()) {
+                            if (option.asText().isBlank()) continue;
+                            ObjectNode node = OBJECT_MAPPER.createObjectNode();
+                            node.put("id", "opt_" + index++);
+                            node.put("text", option.asText().trim());
+                            node.put("voteCount", 0);
+                            node.putArray("voterIds");
+                            fixed.add(node);
+                        } else {
+                            fixed.add(option);
+                            index++;
+                        }
+                    }
+                    objectRoot.set("options", fixed);
+                }
+            }
+            return OBJECT_MAPPER.treeToValue(root, PostPoll.class);
         } catch (Exception e) {
             log.error("Failed to deserialize PostPoll: {}", e.getMessage());
             return null;

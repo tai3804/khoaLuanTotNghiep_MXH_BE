@@ -55,6 +55,12 @@ public class LeaveCallCommandHandler {
                 .filter(p -> p.getStatus() == ParticipantStatus.CONNECTED)
                 .count();
 
+        // Số người xem của buổi phát trực tiếp không tính chủ phòng
+        long viewerCount = allParticipants.stream()
+                .filter(p -> p.getStatus() == ParticipantStatus.CONNECTED)
+                .filter(p -> !p.getUserId().equals(session.getHostUserId()))
+                .count();
+
         boolean isDirect = session.getChannelType() == ChannelType.DIRECT;
         boolean shouldEndCall = isDirect || connectedCount == 0;
 
@@ -104,7 +110,7 @@ public class LeaveCallCommandHandler {
                     .callSessionId(session.getId())
                     .senderId(command.getCurrentUserId())
                     .signalType(WebRtcSignalType.VIEWER_COUNT)
-                    .viewerCount((int) connectedCount)
+                    .viewerCount((int) viewerCount)
                     .timestamp(Instant.now())
                     .build();
             try {
