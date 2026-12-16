@@ -51,8 +51,8 @@ public class PostSummaryService {
             log.debug("Post {} is not longer than {} chars. Skipping auto-summary.", postId, minLength);
             return;
         }
-        if (!geminiApiClient.hasValidApiKey()) {
-            log.info("Gemini API key is not configured. Skipping auto-summary for post {}.", postId);
+        if (!geminiApiClient.canGenerate()) {
+            log.info("No LLM key configured (GEMINI_API_KEY / LLM_GATEWAY_API_KEY). Skipping auto-summary for post {}.", postId);
             return;
         }
 

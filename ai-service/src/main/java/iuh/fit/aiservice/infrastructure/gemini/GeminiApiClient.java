@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
@@ -42,6 +43,38 @@ public class GeminiApiClient {
 
     private final ObjectMapper objectMapper;
     private final FastSensitiveWordFilter fastFilter;
+    private final AnthropicGatewayClient gateway;
+
+    /** Dùng chung cho đường Google gốc và đường cổng LLM để hai bên kiểm duyệt cùng một tiêu chuẩn. */
+    private static final String MODERATION_PROMPT = """
+        Bạn là một AI kiểm duyệt nội dung mạng xã hội Tiếng Việt thông minh và công tâm.
+        Nhiệm vụ của bạn là phân tích văn bản bài viết hoặc bình luận và trả về kết quả JSON thuần túy (không bọc trong markdown hay ```json).
+
+        Quy tắc nhận diện quan trọng (TRÁNH BẮT OAN):
+        1. TUYỆT ĐỐI KHÔNG đánh giá độc hại các thẻ gắn tên người dùng (ví dụ: @Điềm, @Điểm, @Duy, @Dung, @Huệ, @[Tên Bạn]...).
+        2. TUYỆT ĐỐI KHÔNG nhầm lẫn các từ ngữ ngữ pháp hoặc từ vựng lành mạnh thông dụng tiếng Việt (điểm số, điềm báo, địa điểm, giáo dục, du lịch, nguồn gốc, con ong, cái lon, các bạn...) với từ cấm/tục tĩu.
+        3. Chỉ xử lý vi phạm khi có hành vi chửi bới, lăng mạ, xúc phạm danh dự người khác, đe dọa bạo lực, nội dung 18+ đồi trụy hoặc lừa đảo cờ bạc rõ ràng.
+
+        Các trường kết quả JSON:
+        - toxicityScore: Điểm độc hại từ 0.0 (hoàn toàn an toàn) đến 1.0 (cực kỳ độc hại/nguy hiểm). Nếu nội dung bình thường, hãy trả về 0.0.
+        - category: 1 trong các loại: NONE, PROFANITY (từ tục tĩu), HATE_SPEECH (thù ghét), HARASSMENT (quấy rối/xúc phạm), SEXUAL (18+/khiêu dâm), VIOLENCE (bạo lực/đe dọa), SPAM_SCAM (lừa đảo/cờ bạc).
+        - severity: 1 trong các mức: LOW, MEDIUM, HIGH, CRITICAL. (Nếu an toàn, để LOW).
+        - suggestedAction: 1 trong các hành động: ALLOW (cho phép), WARN_USER (cảnh báo tác giả), AUTO_HIDE (tự động ẩn bài), DELETE_POST (xóa bài viết). (Nếu an toàn, luôn là ALLOW).
+        - reason: Giải thích ngắn gọn lý do bằng tiếng Việt (1 câu, dùng từ 'Nội dung bài viết' hoặc 'Bài viết', ví dụ: 'Nội dung bài viết chứa từ ngữ thô tục, xúc phạm'). Tuyệt đối không dùng từ 'Bình luận' khi giải thích bài viết.
+        - extractedKeywords: Mảng các từ ngữ nhạy cảm thực sự có trong bài viết (chữ thường), để rỗng [] nếu bài viết an toàn.
+
+        Ví dụ định dạng an toàn:
+        {"toxicityScore": 0.0, "category": "NONE", "severity": "LOW", "suggestedAction": "ALLOW", "reason": "Nội dung an toàn, gắn thẻ bạn bè bình thường", "extractedKeywords": []}
+        """;
+
+    private static final String CHAT_SYSTEM_PROMPT = """
+        Bạn là Trợ lý AI KLTN Social thông minh, thân thiện, đồng hành cùng sinh viên và giới trẻ.
+        Phong cách giao tiếp:
+        - Trả lời súc tích, tự nhiên, văn minh, có emoji phù hợp nhưng không lạm dụng.
+        - Đi thẳng vào trọng tâm câu hỏi của người dùng, TUYỆT ĐỐI không lặp lại câu chào khuôn mẫu ở mỗi lượt trả lời.
+        - Hỗ trợ chuyên sâu về: Lập trình (Spring Boot, React, Microservices...), Học tập, Làm đồ án KLTN, Sáng tạo bài viết, Giải tỏa áp lực.
+        - Sử dụng Markdown đẹp mắt (gạch đầu dòng, in đậm từ khóa quan trọng).
+        """;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -64,6 +97,13 @@ public class GeminiApiClient {
                     .build();
         }
 
+        if (gateway.isEnabled()) {
+            Optional<GeminiModerationResult> viaGateway = evaluateViaGateway(content);
+            if (viaGateway.isPresent()) {
+                return viaGateway.get();
+            }
+        }
+
         if (apiKey == null || apiKey.trim().isEmpty() || apiKey.contains("your-gemini-api-key")) {
             log.warn("Gemini API key is not configured or empty. Using Fast Rule-based fallback engine.");
             return createFallbackResult(content);
@@ -73,26 +113,7 @@ public class GeminiApiClient {
             try {
                 String endpoint = String.format("%s/%s:generateContent?key=%s", apiUrl, candidateModel, apiKey);
 
-                String systemPrompt = """
-                        Bạn là một AI kiểm duyệt nội dung mạng xã hội Tiếng Việt thông minh và công tâm.
-                        Nhiệm vụ của bạn là phân tích văn bản bài viết hoặc bình luận và trả về kết quả JSON thuần túy (không bọc trong markdown hay ```json).
-                        
-                        Quy tắc nhận diện quan trọng (TRÁNH BẮT OAN):
-                        1. TUYỆT ĐỐI KHÔNG đánh giá độc hại các thẻ gắn tên người dùng (ví dụ: @Điềm, @Điểm, @Duy, @Dung, @Huệ, @[Tên Bạn]...).
-                        2. TUYỆT ĐỐI KHÔNG nhầm lẫn các từ ngữ ngữ pháp hoặc từ vựng lành mạnh thông dụng tiếng Việt (điểm số, điềm báo, địa điểm, giáo dục, du lịch, nguồn gốc, con ong, cái lon, các bạn...) với từ cấm/tục tĩu.
-                        3. Chỉ xử lý vi phạm khi có hành vi chửi bới, lăng mạ, xúc phạm danh dự người khác, đe dọa bạo lực, nội dung 18+ đồi trụy hoặc lừa đảo cờ bạc rõ ràng.
-                        
-                        Các trường kết quả JSON:
-                        - toxicityScore: Điểm độc hại từ 0.0 (hoàn toàn an toàn) đến 1.0 (cực kỳ độc hại/nguy hiểm). Nếu nội dung bình thường, hãy trả về 0.0.
-                        - category: 1 trong các loại: NONE, PROFANITY (từ tục tĩu), HATE_SPEECH (thù ghét), HARASSMENT (quấy rối/xúc phạm), SEXUAL (18+/khiêu dâm), VIOLENCE (bạo lực/đe dọa), SPAM_SCAM (lừa đảo/cờ bạc).
-                        - severity: 1 trong các mức: LOW, MEDIUM, HIGH, CRITICAL. (Nếu an toàn, để LOW).
-                        - suggestedAction: 1 trong các hành động: ALLOW (cho phép), WARN_USER (cảnh báo tác giả), AUTO_HIDE (tự động ẩn bài), DELETE_POST (xóa bài viết). (Nếu an toàn, luôn là ALLOW).
-                        - reason: Giải thích ngắn gọn lý do bằng tiếng Việt (1 câu, dùng từ 'Nội dung bài viết' hoặc 'Bài viết', ví dụ: 'Nội dung bài viết chứa từ ngữ thô tục, xúc phạm'). Tuyệt đối không dùng từ 'Bình luận' khi giải thích bài viết.
-                        - extractedKeywords: Mảng các từ ngữ nhạy cảm thực sự có trong bài viết (chữ thường), để rỗng [] nếu bài viết an toàn.
-                        
-                        Ví dụ định dạng an toàn:
-                        {"toxicityScore": 0.0, "category": "NONE", "severity": "LOW", "suggestedAction": "ALLOW", "reason": "Nội dung an toàn, gắn thẻ bạn bè bình thường", "extractedKeywords": []}
-                        """;
+                String systemPrompt = MODERATION_PROMPT;
 
                 Map<String, Object> requestBodyMap = Map.of(
                         "contents", List.of(
@@ -173,57 +194,87 @@ public class GeminiApiClient {
                         .build();
             }
 
-            String rawJsonText = extractTextFromCandidate(candidate);
-
-            if (rawJsonText.startsWith("```json")) {
-                rawJsonText = rawJsonText.substring(7);
-            }
-            if (rawJsonText.startsWith("```")) {
-                rawJsonText = rawJsonText.substring(3);
-            }
-            if (rawJsonText.endsWith("```")) {
-                rawJsonText = rawJsonText.substring(0, rawJsonText.length() - 3);
-            }
-            rawJsonText = rawJsonText.trim();
-
-            int firstBrace = rawJsonText.indexOf('{');
-            int lastBrace = rawJsonText.lastIndexOf('}');
-            if (firstBrace >= 0 && lastBrace > firstBrace) {
-                rawJsonText = rawJsonText.substring(firstBrace, lastBrace + 1);
-            }
-
-            JsonNode parsed = objectMapper.readTree(rawJsonText);
-            double toxicityScore = parsed.path("toxicityScore").asDouble(0.0);
-            String category = parsed.path("category").asText("NONE");
-            String severity = parsed.path("severity").asText("LOW");
-            String suggestedAction = parsed.path("suggestedAction").asText("ALLOW");
-            String reason = parsed.path("reason").asText("");
-
-            List<String> extractedKeywords = new ArrayList<>();
-            JsonNode kwNode = parsed.path("extractedKeywords");
-            if (kwNode.isArray()) {
-                for (JsonNode item : kwNode) {
-                    extractedKeywords.add(item.asText().toLowerCase().trim());
-                }
-            }
-
-            boolean isToxic = toxicityScore >= 0.40 || !"NONE".equalsIgnoreCase(category);
-
-            return GeminiModerationResult.builder()
-                    .isToxic(isToxic)
-                    .toxicityScore(toxicityScore)
-                    .category(category)
-                    .severity(severity)
-                    .suggestedAction(suggestedAction)
-                    .reason(reason)
-                    .extractedKeywords(extractedKeywords)
-                    .isFallback(false)
-                    .build();
+            return parseModerationText(extractTextFromCandidate(candidate));
 
         } catch (Exception e) {
             log.error("Failed to parse Gemini response text: {}", e.getMessage());
             return createFallbackResult(responseBody);
         }
+    }
+
+    /** Đọc JSON kiểm duyệt do mô hình trả về (dùng chung cho Google gốc và cổng LLM). Ném lỗi nếu không phải JSON. */
+    private GeminiModerationResult parseModerationText(String rawText) throws IOException {
+        JsonNode parsed = objectMapper.readTree(unwrapJson(rawText));
+        double toxicityScore = parsed.path("toxicityScore").asDouble(0.0);
+        String category = parsed.path("category").asText("NONE");
+        String severity = parsed.path("severity").asText("LOW");
+        String suggestedAction = parsed.path("suggestedAction").asText("ALLOW");
+        String reason = parsed.path("reason").asText("");
+
+        List<String> extractedKeywords = new ArrayList<>();
+        JsonNode kwNode = parsed.path("extractedKeywords");
+        if (kwNode.isArray()) {
+            for (JsonNode item : kwNode) {
+                extractedKeywords.add(item.asText().toLowerCase().trim());
+            }
+        }
+
+        boolean isToxic = toxicityScore >= 0.40 || !"NONE".equalsIgnoreCase(category);
+
+        return GeminiModerationResult.builder()
+                .isToxic(isToxic)
+                .toxicityScore(toxicityScore)
+                .category(category)
+                .severity(severity)
+                .suggestedAction(suggestedAction)
+                .reason(reason)
+                .extractedKeywords(extractedKeywords)
+                .isFallback(false)
+                .build();
+    }
+
+    /** Bỏ hàng rào markdown ```json và lấy phần từ dấu { đầu tiên đến dấu } cuối cùng. */
+    static String unwrapJson(String text) {
+        String raw = text == null ? "" : text.trim();
+        if (raw.startsWith("```json")) {
+            raw = raw.substring(7);
+        }
+        if (raw.startsWith("```")) {
+            raw = raw.substring(3);
+        }
+        if (raw.endsWith("```")) {
+            raw = raw.substring(0, raw.length() - 3);
+        }
+        raw = raw.trim();
+        int firstBrace = raw.indexOf('{');
+        int lastBrace = raw.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            raw = raw.substring(firstBrace, lastBrace + 1);
+        }
+        return raw;
+    }
+
+    private Optional<GeminiModerationResult> evaluateViaGateway(String content) {
+        return gateway.complete(gateway.fastModel(), MODERATION_PROMPT,
+                        List.of(AnthropicGatewayClient.Turn.user("Nội dung cần phân tích:\n" + content)), null, 0.1, 2048)
+                .flatMap(reply -> {
+                    try {
+                        return Optional.of(parseModerationText(reply.text()));
+                    } catch (Exception e) {
+                        log.warn("LLM gateway moderation reply is not valid JSON ({}). Falling back.", e.getMessage());
+                        return Optional.empty();
+                    }
+                });
+    }
+
+    private static List<AnthropicGatewayClient.Image> gatewayImages(List<Map<String, Object>> parts) {
+        List<AnthropicGatewayClient.Image> images = new ArrayList<>();
+        for (Map<String, Object> part : parts) {
+            if (part.get("inline_data") instanceof Map<?, ?> inline && inline.get("data") != null) {
+                images.add(new AnthropicGatewayClient.Image(String.valueOf(inline.get("mime_type")), String.valueOf(inline.get("data"))));
+            }
+        }
+        return images;
     }
 
     private GeminiModerationResult createFallbackResult(String content) {
@@ -267,8 +318,14 @@ public class GeminiApiClient {
                 .build();
     }
 
+    /** Key Google gốc hợp lệ. Embedding BẮT BUỘC dùng key này (cổng LLM không có embedding). */
     public boolean hasValidApiKey() {
         return apiKey != null && !apiKey.trim().isEmpty() && !apiKey.contains("your-gemini-api-key");
+    }
+
+    /** Có ít nhất một đường sinh văn bản: cổng LLM (nếu có key) hoặc Google gốc. */
+    public boolean canGenerate() {
+        return gateway.isEnabled() || hasValidApiKey();
     }
 
     private String extractTextFromCandidate(JsonNode candidate) {
@@ -298,6 +355,9 @@ public class GeminiApiClient {
     }
 
     private List<String> getCandidateModels() {
+        if (!hasValidApiKey()) {
+            return List.of(); // chỉ chạy cổng LLM, không có key Google để gọi
+        }
         Set<String> models = new LinkedHashSet<>();
         if (modelName != null && !modelName.isBlank()) {
             models.add(modelName.trim());
@@ -309,6 +369,17 @@ public class GeminiApiClient {
     }
 
     public String generateText(String prompt, String fallbackText) {
+        if (gateway.isEnabled()) {
+            Optional<AnthropicGatewayClient.Reply> reply = gateway.complete(gateway.model(), null,
+                    List.of(AnthropicGatewayClient.Turn.user(prompt)), null, 0.7, 2048);
+            if (reply.isPresent() && !reply.get().truncated()) {
+                return reply.get().text();
+            }
+            if (reply.isPresent()) {
+                log.warn("LLM gateway stopped at max_tokens for generateText. Falling back...");
+            }
+        }
+
         if (!hasValidApiKey()) {
             log.info("Gemini API key is not configured. Utilizing smart fallback engine.");
             return fallbackText;
@@ -372,11 +443,12 @@ public class GeminiApiClient {
      * Trò chuyện đa lượt có nhớ ngữ cảnh (Multi-turn Contextual Conversation)
      */
     public String chatWithHistory(String currentMessage, List<?> rawHistory, String fallbackText) {
-        if (!hasValidApiKey()) {
+        if (!canGenerate()) {
             return fallbackText;
         }
 
         List<Map<String, Object>> contents = new ArrayList<>();
+        List<AnthropicGatewayClient.Turn> gatewayTurns = new ArrayList<>();
 
         if (rawHistory != null && !rawHistory.isEmpty()) {
             int startIdx = Math.max(0, rawHistory.size() - 10);
@@ -403,6 +475,7 @@ public class GeminiApiClient {
                                 "role", role,
                                 "parts", List.of(Map.of("text", text))
                         ));
+                        gatewayTurns.add(new AnthropicGatewayClient.Turn("model".equals(role) ? "assistant" : "user", text));
                     }
                 } catch (Exception ignored) {
                 }
@@ -413,6 +486,14 @@ public class GeminiApiClient {
                 "role", "user",
                 "parts", List.of(Map.of("text", currentMessage))
         ));
+        gatewayTurns.add(AnthropicGatewayClient.Turn.user(currentMessage));
+
+        if (gateway.isEnabled()) {
+            Optional<AnthropicGatewayClient.Reply> reply = gateway.complete(gateway.model(), CHAT_SYSTEM_PROMPT, gatewayTurns, null, 0.7, 2048);
+            if (reply.isPresent()) {
+                return reply.get().text();
+            }
+        }
 
         for (String candidateModel : getCandidateModels()) {
             try {
@@ -420,14 +501,7 @@ public class GeminiApiClient {
 
                 Map<String, Object> requestBodyMap = new LinkedHashMap<>();
                 requestBodyMap.put("system_instruction", Map.of(
-                        "parts", List.of(Map.of("text", """
-                                Bạn là Trợ lý AI KLTN Social thông minh, thân thiện, đồng hành cùng sinh viên và giới trẻ.
-                                Phong cách giao tiếp:
-                                - Trả lời súc tích, tự nhiên, văn minh, có emoji phù hợp nhưng không lạm dụng.
-                                - Đi thẳng vào trọng tâm câu hỏi của người dùng, TUYỆT ĐỐI không lặp lại câu chào khuôn mẫu ở mỗi lượt trả lời.
-                                - Hỗ trợ chuyên sâu về: Lập trình (Spring Boot, React, Microservices...), Học tập, Làm đồ án KLTN, Sáng tạo bài viết, Giải tỏa áp lực.
-                                - Sử dụng Markdown đẹp mắt (gạch đầu dòng, in đậm từ khóa quan trọng).
-                                """))
+                        "parts", List.of(Map.of("text", CHAT_SYSTEM_PROMPT))
                 ));
                 requestBodyMap.put("contents", contents);
                 requestBodyMap.put("generationConfig", Map.of(
@@ -535,6 +609,34 @@ public class GeminiApiClient {
         return Optional.empty();
     }
 
+    /** Đọc JSON tóm tắt hội thoại; rỗng nếu mô hình không trả về bản tóm tắt. */
+    private Optional<MessageSummaryDto.SummarizeMessagesResponse> parseSummaryText(
+            String rawText, MessageSummaryDto.SummarizeMessagesResponse fallback, int messageCount, int imageCount) throws IOException {
+        JsonNode parsed = objectMapper.readTree(unwrapJson(rawText));
+        String summary = parsed.path("summary").asText("").trim();
+        if (summary.isEmpty()) {
+            return Optional.empty();
+        }
+        String mediaDesc = parsed.path("mediaDescription").asText("");
+        List<String> actionItems = new ArrayList<>();
+        JsonNode actionsNode = parsed.path("actionItems");
+        if (actionsNode.isArray()) {
+            for (JsonNode node : actionsNode) {
+                actionItems.add(node.asText());
+            }
+        }
+        if (actionItems.isEmpty() && fallback != null) {
+            actionItems = fallback.getActionItems();
+        }
+        return Optional.of(MessageSummaryDto.SummarizeMessagesResponse.builder()
+                .summary(summary)
+                .mediaDescription(mediaDesc)
+                .actionItems(actionItems)
+                .messageCount(messageCount)
+                .imageCount(imageCount)
+                .build());
+    }
+
     /**
      * Tóm tắt cuộc trò chuyện Đa phương thức (Multimodal: Text + Hình ảnh) bằng Gemini
      */
@@ -542,7 +644,7 @@ public class GeminiApiClient {
             MessageSummaryDto.SummarizeMessagesRequest request,
             MessageSummaryDto.SummarizeMessagesResponse fallback) {
 
-        if (!hasValidApiKey() || request == null || request.getMessages() == null || request.getMessages().isEmpty()) {
+        if (!canGenerate() || request == null || request.getMessages() == null || request.getMessages().isEmpty()) {
             return fallback;
         }
 
@@ -602,6 +704,23 @@ public class GeminiApiClient {
             fetchImageInlinePart(imgUrl).ifPresent(parts::add);
         }
 
+        if (gateway.isEnabled()) {
+            Optional<AnthropicGatewayClient.Reply> reply = gateway.complete(gateway.fastModel(), systemInstruction,
+                    List.of(AnthropicGatewayClient.Turn.user(chatTranscript.toString())), gatewayImages(parts), 0.2, 2048);
+            if (reply.isPresent()) {
+                try {
+                    Optional<MessageSummaryDto.SummarizeMessagesResponse> summarized =
+                            parseSummaryText(reply.get().text(), fallback, messages.size(), imageCount);
+                    if (summarized.isPresent()) {
+                        return summarized.get();
+                    }
+                    log.warn("LLM gateway summarize returned no summary. Falling back...");
+                } catch (Exception e) {
+                    log.warn("LLM gateway summarize reply is not valid JSON ({}). Falling back...", e.getMessage());
+                }
+            }
+        }
+
         for (String candidateModel : getCandidateModels()) {
             try {
                 String endpoint = String.format("%s/%s:generateContent?key=%s", apiUrl, candidateModel, apiKey);
@@ -633,45 +752,14 @@ public class GeminiApiClient {
                     JsonNode candidates = rootNode.path("candidates");
                     if (candidates.isArray() && !candidates.isEmpty()) {
                         JsonNode candidate = candidates.get(0);
-                        String rawJsonText = extractTextFromCandidate(candidate);
-
-                        if (rawJsonText.startsWith("```json")) rawJsonText = rawJsonText.substring(7);
-                        if (rawJsonText.startsWith("```")) rawJsonText = rawJsonText.substring(3);
-                        if (rawJsonText.endsWith("```")) rawJsonText = rawJsonText.substring(0, rawJsonText.length() - 3);
-                        rawJsonText = rawJsonText.trim();
-
-                        int firstBrace = rawJsonText.indexOf('{');
-                        int lastBrace = rawJsonText.lastIndexOf('}');
-                        if (firstBrace >= 0 && lastBrace > firstBrace) {
-                            rawJsonText = rawJsonText.substring(firstBrace, lastBrace + 1);
-                        }
-
-                        JsonNode parsed = objectMapper.readTree(rawJsonText);
-                        String summary = parsed.path("summary").asText("").trim();
-                        if (summary.isEmpty()) {
+                        Optional<MessageSummaryDto.SummarizeMessagesResponse> summarized =
+                                parseSummaryText(extractTextFromCandidate(candidate), fallback, messages.size(), imageCount);
+                        if (summarized.isEmpty()) {
                             // Mô hình không trả về bản tóm tắt: thử mô hình kế tiếp thay vì lấy nội dung dự phòng
                             log.warn("Gemini multimodal summarize model {} returned no summary. Trying next...", candidateModel);
                             continue;
                         }
-                        String mediaDesc = parsed.path("mediaDescription").asText("");
-                        List<String> actionItems = new ArrayList<>();
-                        JsonNode actionsNode = parsed.path("actionItems");
-                        if (actionsNode.isArray()) {
-                            for (JsonNode node : actionsNode) {
-                                actionItems.add(node.asText());
-                            }
-                        }
-                        if (actionItems.isEmpty() && fallback != null) {
-                            actionItems = fallback.getActionItems();
-                        }
-
-                        return MessageSummaryDto.SummarizeMessagesResponse.builder()
-                                .summary(summary)
-                                .mediaDescription(mediaDesc)
-                                .actionItems(actionItems)
-                                .messageCount(messages.size())
-                                .imageCount(imageCount)
-                                .build();
+                        return summarized.get();
                     }
                 } else {
                     log.warn("Gemini multimodal summarize returned {}: {}", response.statusCode(), response.body());
@@ -682,6 +770,32 @@ public class GeminiApiClient {
         }
 
         return fallback;
+    }
+
+    /** Đọc JSON kiểm duyệt ảnh do mô hình trả về. Ném lỗi nếu không phải JSON. */
+    private GeminiModerationResult parseImageModerationText(String rawText) throws IOException {
+        JsonNode parsed = objectMapper.readTree(unwrapJson(rawText));
+        double toxicityScore = parsed.path("toxicityScore").asDouble(0.0);
+        String category = parsed.path("category").asText("NONE");
+        String severity = parsed.path("severity").asText("LOW");
+        String suggestedAction = parsed.path("suggestedAction").asText("ALLOW");
+        String reason = parsed.path("reason").asText("Hình ảnh an toàn và phù hợp");
+        List<String> keywords = new ArrayList<>();
+        JsonNode kwNode = parsed.path("extractedKeywords");
+        if (kwNode.isArray()) {
+            for (JsonNode kn : kwNode) keywords.add(kn.asText());
+        }
+
+        return GeminiModerationResult.builder()
+                .isToxic(toxicityScore >= 0.5)
+                .toxicityScore(toxicityScore)
+                .category(category)
+                .severity(severity)
+                .suggestedAction(suggestedAction)
+                .reason(reason)
+                .extractedKeywords(keywords)
+                .isFallback(false)
+                .build();
     }
 
     /**
@@ -700,7 +814,7 @@ public class GeminiApiClient {
                     .build();
         }
 
-        if (!hasValidApiKey()) {
+        if (!canGenerate()) {
             log.info("Gemini API key is not configured for Vision Moderation. Allowing image by default.");
             return GeminiModerationResult.builder()
                     .isToxic(false)
@@ -750,8 +864,21 @@ public class GeminiApiClient {
                 """;
 
         List<Map<String, Object>> parts = new ArrayList<>();
-        parts.add(Map.of("text", prompt + "\n\nChú thích ảnh: " + (caption != null ? caption : "")));
+        String visionText = prompt + "\n\nChú thích ảnh: " + (caption != null ? caption : "");
+        parts.add(Map.of("text", visionText));
         parts.add(imagePartOpt.get());
+
+        if (gateway.isEnabled()) {
+            Optional<AnthropicGatewayClient.Reply> reply = gateway.complete(gateway.fastModel(), null,
+                    List.of(AnthropicGatewayClient.Turn.user(visionText)), gatewayImages(parts), 0.1, 2048);
+            if (reply.isPresent()) {
+                try {
+                    return parseImageModerationText(reply.get().text());
+                } catch (Exception e) {
+                    log.warn("LLM gateway vision reply is not valid JSON ({}). Falling back...", e.getMessage());
+                }
+            }
+        }
 
         for (String candidateModel : getCandidateModels()) {
             try {
@@ -784,41 +911,7 @@ public class GeminiApiClient {
                     JsonNode candidates = rootNode.path("candidates");
                     if (candidates.isArray() && !candidates.isEmpty()) {
                         JsonNode candidate = candidates.get(0);
-                        String rawJsonText = extractTextFromCandidate(candidate);
-
-                        if (rawJsonText.startsWith("```json")) rawJsonText = rawJsonText.substring(7);
-                        if (rawJsonText.startsWith("```")) rawJsonText = rawJsonText.substring(3);
-                        if (rawJsonText.endsWith("```")) rawJsonText = rawJsonText.substring(0, rawJsonText.length() - 3);
-                        rawJsonText = rawJsonText.trim();
-
-                        int firstBrace = rawJsonText.indexOf('{');
-                        int lastBrace = rawJsonText.lastIndexOf('}');
-                        if (firstBrace >= 0 && lastBrace > firstBrace) {
-                            rawJsonText = rawJsonText.substring(firstBrace, lastBrace + 1);
-                        }
-
-                        JsonNode parsed = objectMapper.readTree(rawJsonText);
-                        double toxicityScore = parsed.path("toxicityScore").asDouble(0.0);
-                        String category = parsed.path("category").asText("NONE");
-                        String severity = parsed.path("severity").asText("LOW");
-                        String suggestedAction = parsed.path("suggestedAction").asText("ALLOW");
-                        String reason = parsed.path("reason").asText("Hình ảnh an toàn và phù hợp");
-                        List<String> keywords = new ArrayList<>();
-                        JsonNode kwNode = parsed.path("extractedKeywords");
-                        if (kwNode.isArray()) {
-                            for (JsonNode kn : kwNode) keywords.add(kn.asText());
-                        }
-
-                        return GeminiModerationResult.builder()
-                                .isToxic(toxicityScore >= 0.5)
-                                .toxicityScore(toxicityScore)
-                                .category(category)
-                                .severity(severity)
-                                .suggestedAction(suggestedAction)
-                                .reason(reason)
-                                .extractedKeywords(keywords)
-                                .isFallback(false)
-                                .build();
+                        return parseImageModerationText(extractTextFromCandidate(candidate));
                     }
                 }
             } catch (Exception e) {
