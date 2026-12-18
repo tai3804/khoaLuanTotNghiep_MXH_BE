@@ -132,6 +132,7 @@ public class PostController {
     PostEmbeddingService postEmbeddingService;
     iuh.fit.postservice.application.service.ranking.RankedFeedCache rankedFeedCache;
     iuh.fit.postservice.application.service.search.PostSearchService postSearchService;
+    iuh.fit.postservice.application.service.PostEnrichmentService postEnrichmentService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Create a new post (with optional files)", description = "Creates a post with text content and optional media files uploaded to S3 via form-data", requestBody = @RequestBody(content = @Content(mediaType = MediaType.MULTIPART_FORM_DATA_VALUE, schemaProperties = {
@@ -189,13 +190,17 @@ public class PostController {
                 : postMediaRepository.findByPostIdInOrderBySortOrderAsc(visiblePostIds).stream()
                         .collect(Collectors.groupingBy(PostMedia::getPostId));
 
-        Map<UUID, PostResponse> postResponseMap = visiblePosts.stream().map(post -> {
+        List<GetPostDetailResult> details = visiblePosts.stream().map(post -> {
             List<PostMedia> mediaList = mediaMap.getOrDefault(post.getId(), Collections.emptyList());
             GetPostDetailResult detail = postFeatureMapper.toGetDetailResult(post, mediaList);
             detail.setPoll(
                     iuh.fit.postservice.application.util.PostPollHelper.toResponse(post.getPollData(), viewerId));
-            return postPresentationMapper.toResponse(detail);
-        }).collect(Collectors.toMap(PostResponse::getId, p -> p, (a, b) -> a));
+            return detail;
+        }).toList();
+        // Cảm xúc của người xem + trạng thái đã lưu: nếu thiếu, thẻ bài hiện "chưa thích" dù người xem đã thả cảm xúc
+        postEnrichmentService.enrichPosts(details, viewerId);
+        Map<UUID, PostResponse> postResponseMap = details.stream().map(postPresentationMapper::toResponse)
+                .collect(Collectors.toMap(PostResponse::getId, p -> p, (a, b) -> a));
 
         List<PostResponse> orderedResponses = new ArrayList<>();
         for (UUID id : postIds) {
@@ -274,10 +279,11 @@ public class PostController {
                 .findByPostIdInOrderBySortOrderAsc(visiblePosts.stream().map(Post::getId).toList()).stream()
                 .collect(Collectors.groupingBy(PostMedia::getPostId));
 
-        List<PostResponse> responses = visiblePosts.stream()
-                .map(p -> postPresentationMapper.toResponse(
-                        postFeatureMapper.toGetDetailResult(p, mediaMap.getOrDefault(p.getId(), List.of()))))
+        List<GetPostDetailResult> relatedDetails = visiblePosts.stream()
+                .map(p -> postFeatureMapper.toGetDetailResult(p, mediaMap.getOrDefault(p.getId(), List.of())))
                 .toList();
+        postEnrichmentService.enrichPosts(relatedDetails, viewerId);
+        List<PostResponse> responses = relatedDetails.stream().map(postPresentationMapper::toResponse).toList();
 
         return ResponseEntity.ok(ApiResponse.success(responses, "Related posts retrieved successfully"));
     }
@@ -340,6 +346,7 @@ public class PostController {
                             return detail;
                         })
                         .toList();
+                postEnrichmentService.enrichPosts(content, searchViewerId);
 
                 PagedResponse<GetPostDetailResult> pagedResult = PagedResponse.<GetPostDetailResult>builder()
                         .content(content)
