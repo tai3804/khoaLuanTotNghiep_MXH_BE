@@ -226,6 +226,15 @@ class RagContextBuilderTest {
     }
 
     @Test
+    void promptDoesNotMakeTheModelAnnounceMissingPostsForQuestionsThatAreNotSearches() {
+        Augmented a = RagContextBuilder.augment("cho mình 2 mẹo thôi", List.of(passage("Bài về du lịch Đà Lạt")));
+
+        assertFalse(a.prompt().contains("nói rõ là chưa tìm thấy trong các bài viết"));
+        assertTrue(a.prompt().contains("Chỉ nói \"chưa tìm thấy bài viết\" khi người dùng đang nhờ tìm bài viết"));
+        assertTrue(a.prompt().contains("câu nối tiếp cuộc trò chuyện"));
+    }
+
+    @Test
     void recognisesQuestionsAboutTrendingPosts() {
         List<String> none = List.of();
         assertTrue(RagContextBuilder.asksForTrendingPosts("Có bài viết nào đang hot ko", none));
