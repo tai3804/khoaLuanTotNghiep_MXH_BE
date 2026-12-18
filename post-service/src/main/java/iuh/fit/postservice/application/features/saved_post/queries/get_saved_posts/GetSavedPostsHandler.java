@@ -3,6 +3,7 @@ package iuh.fit.postservice.application.features.saved_post.queries.get_saved_po
 import iuh.fit.commonframework.application.dto.PagedResponse;
 import iuh.fit.postservice.application.features.post.queries.get_post_detail.GetPostDetailResult;
 import iuh.fit.postservice.application.mapper.PostFeatureMapper;
+import iuh.fit.postservice.application.service.PostEnrichmentService;
 import iuh.fit.postservice.application.service.PostVisibilityService;
 import iuh.fit.postservice.application.util.PostPollHelper;
 import iuh.fit.postservice.domain.entities.Post;
@@ -38,6 +39,7 @@ public class GetSavedPostsHandler {
     PostMediaRepository postMediaRepository;
     PostFeatureMapper postFeatureMapper;
     PostVisibilityService postVisibilityService;
+    PostEnrichmentService postEnrichmentService;
 
     public boolean isSaved(UUID userId, UUID postId) {
         return savedPostRepository.existsByUserIdAndPostId(userId, postId);
@@ -90,6 +92,9 @@ public class GetSavedPostsHandler {
                 detailResults.add(detail);
             }
         }
+
+        // Cảm xúc của chính người đang xem + trạng thái đã lưu + bình luận xem trước, cùng một cách với bảng tin
+        postEnrichmentService.enrichPosts(detailResults, query.getUserId());
 
         return PagedResponse.<GetPostDetailResult>builder()
                 .content(detailResults)

@@ -3,6 +3,7 @@ package iuh.fit.postservice.application.features.post.queries.get_user_posts;
 import iuh.fit.commonframework.application.dto.PagedResponse;
 import iuh.fit.postservice.application.features.post.queries.get_post_detail.GetPostDetailResult;
 import iuh.fit.postservice.application.mapper.PostFeatureMapper;
+import iuh.fit.postservice.application.service.PostEnrichmentService;
 import iuh.fit.postservice.application.service.PostVisibilityService;
 import iuh.fit.postservice.domain.entities.Post;
 import iuh.fit.postservice.domain.entities.PostMedia;
@@ -32,6 +33,7 @@ public class GetUserPostsQueryHandler {
     PostMediaRepository postMediaRepository;
     PostFeatureMapper postFeatureMapper;
     PostVisibilityService postVisibilityService;
+    PostEnrichmentService postEnrichmentService;
 
     @Transactional(readOnly = true)
     @Cacheable(cacheNames = "post-user-feed-v2", key = "#query.viewerId + ':' + #query.userId + ':' + #query.page + ':' + #query.size")
@@ -61,6 +63,11 @@ public class GetUserPostsQueryHandler {
             res.setPoll(iuh.fit.postservice.application.util.PostPollHelper.toResponse(post.getPollData(), query.getViewerId()));
             return res;
         }).toList();
+
+        // Gắn cảm xúc của người xem, trạng thái đã lưu và bình luận xem trước như bảng tin: thiếu bước này thì thẻ bài trên
+        // trang cá nhân hiện "chưa thích" dù người xem đã thả cảm xúc. Kết quả được cache theo viewerId và bị xoá mỗi khi có
+        // cảm xúc/bình luận mới (xem ToggleReactionCommandHandler).
+        postEnrichmentService.enrichPosts(content, query.getViewerId());
 
         return postFeatureMapper.toPagedResponse(postsPage, content);
     }
