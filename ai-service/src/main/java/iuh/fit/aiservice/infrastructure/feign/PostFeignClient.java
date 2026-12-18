@@ -21,4 +21,12 @@ public interface PostFeignClient {
     @GetMapping("/api/v1/posts/search")
     ApiResponse<List<PostResponse>> searchPosts(@RequestParam("query") String query,
                                                 @RequestParam("size") int size);
+
+    /**
+     * Bảng tin xếp hạng của người gọi, đúng như tab "Nổi bật" trên web ({@code sortBy=trending}: tương tác chia cho tuổi bài lũy thừa,
+     * chỉ gồm bài người gọi được phép xem). Cần JWT của người hỏi; không có thì post-service quay về thứ tự thời gian.
+     */
+    @GetMapping("/api/v1/posts")
+    ApiResponse<List<PostResponse>> rankedPosts(@RequestParam("sortBy") String sortBy,
+                                                @RequestParam("size") int size);
 }

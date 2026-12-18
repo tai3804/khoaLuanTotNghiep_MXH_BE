@@ -32,7 +32,7 @@ class AiAssistantChatTest {
         rag = mock(RagAssistantService.class);
         summary = mock(PostSummaryService.class);
         controller = new AiAssistantController(gemini, summary, rag);
-        when(rag.prepare(anyString(), any())).thenAnswer(inv -> new RagContextBuilder.Augmented(inv.getArgument(0), List.of()));
+        when(rag.prepare(anyString(), anyList(), any())).thenAnswer(inv -> new RagContextBuilder.Augmented(inv.getArgument(0), List.of()));
         // Gemini không khả dụng: client trả về đúng giá trị dự phòng được truyền vào
         when(gemini.chatWithHistory(anyString(), any(), any())).thenAnswer(inv -> inv.getArgument(2));
         when(gemini.generateText(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));
@@ -61,6 +61,45 @@ class AiAssistantChatTest {
 
         assertNotNull(body);
         assertEquals("Câu trả lời từ Gemini", body.getData().getReply());
+    }
+
+    @Test
+    @DisplayName("Trợ lý AI: chỉ trả những nguồn câu trả lời thật sự trích, và số [n] được viết lại cho khớp danh sách")
+    void chatReturnsOnlyCitedSourcesRenumbered() {
+        RagContextBuilder.Passage a = RagContextBuilder.Passage.doc("k1", "Nhóm > Rời nhóm", "Bấm Rời nhóm.");
+        RagContextBuilder.Passage b = new RagContextBuilder.Passage(java.util.UUID.randomUUID(), "Bài không liên quan");
+        RagContextBuilder.Passage c = new RagContextBuilder.Passage(java.util.UUID.randomUUID(), "Bài về TOEIC");
+        when(rag.prepare(anyString(), anyList(), any())).thenReturn(new RagContextBuilder.Augmented("prompt", List.of(a, b, c)));
+        when(gemini.chatWithHistory(anyString(), any(), any())).thenReturn("Có một bài về TOEIC [3].");
+
+        var data = controller.chatWithAssistant(chat("Có bài nào về TOEIC không")).getBody().getData();
+
+        assertEquals("Có một bài về TOEIC [1].", data.getReply());
+        assertEquals(1, data.getSources().size());
+        assertEquals("POST", data.getSources().get(0).getType());
+        assertEquals(c.ref(), data.getSources().get(0).getPostId());
+
+        // Mô hình bỏ qua tư liệu: không có "Nguồn tham khảo" lạc đề
+        when(gemini.chatWithHistory(anyString(), any(), any())).thenReturn("Mình chưa có dữ liệu về việc đó.");
+        assertTrue(controller.chatWithAssistant(chat("Có bài nào về TOEIC không")).getBody().getData().getSources().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Trợ lý AI: truy xuất nhận các tin trước của người dùng (không có tin của trợ lý) để hiểu câu nối tiếp")
+    @SuppressWarnings("unchecked")
+    void chatPassesOnlyPriorUserMessagesToRetrieval() {
+        when(gemini.chatWithHistory(anyString(), any(), any())).thenReturn("ok");
+        AiAssistantController.ChatRequest req = chat("Bài viết hot ý");
+        req.setHistory(List.of(
+                new AiAssistantController.ChatMessageItem("user", "Có bài viết nào đang hot ko"),
+                new AiAssistantController.ChatMessageItem("ai", "Mình chưa thấy bài nào"),
+                new AiAssistantController.ChatMessageItem("model", "  ")));
+
+        controller.chatWithAssistant(req);
+
+        org.mockito.ArgumentCaptor<List<String>> prior = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(rag).prepare(eq("Bài viết hot ý"), prior.capture(), any());
+        assertEquals(List.of("Có bài viết nào đang hot ko"), prior.getValue());
     }
 
     @Test
