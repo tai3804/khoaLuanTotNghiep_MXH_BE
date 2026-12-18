@@ -58,6 +58,8 @@ ai:
       model: ${LLM_GATEWAY_MODEL:gemini-4-hydrogen}
       fast-model: ${LLM_GATEWAY_FAST_MODEL:gemini-4-hydrogen}
       timeout-seconds: ${LLM_GATEWAY_TIMEOUT_SECONDS:20}
+      # Để trống = dùng User-Agent kiểu trình duyệt có sẵn trong code (Cloudflare chặn User-Agent mặc định của Java/curl)
+      user-agent: ${LLM_GATEWAY_USER_AGENT:}
   summary:
     enabled: ${AI_SUMMARY_ENABLED:true}
     min-length: ${AI_SUMMARY_MIN_LENGTH:1000}

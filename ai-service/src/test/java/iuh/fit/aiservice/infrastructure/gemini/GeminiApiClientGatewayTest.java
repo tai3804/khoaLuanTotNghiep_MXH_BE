@@ -36,7 +36,7 @@ class GeminiApiClientGatewayTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String KEY = "sk-test-not-a-real-key";
 
-    private record Captured(String path, String apiKeyHeader, String versionHeader, JsonNode body) {
+    private record Captured(String path, String apiKeyHeader, String versionHeader, String userAgent, JsonNode body) {
     }
 
     private record Stub(int status, String body) {
@@ -55,7 +55,8 @@ class GeminiApiClientGatewayTest {
             String path = exchange.getRequestURI().getPath();
             JsonNode body = in.length == 0 ? MAPPER.nullNode() : MAPPER.readTree(in);
             captured.add(new Captured(path, exchange.getRequestHeaders().getFirst("x-api-key"),
-                    exchange.getRequestHeaders().getFirst("anthropic-version"), body));
+                    exchange.getRequestHeaders().getFirst("anthropic-version"),
+                    exchange.getRequestHeaders().getFirst("User-Agent"), body));
             Stub stub = stubs.getOrDefault(path, new Stub(404, "{\"error\":\"no stub\"}"));
             byte[] out = stub.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("content-type", "application/json");
@@ -179,6 +180,8 @@ class GeminiApiClientGatewayTest {
         assertThat(request.path()).isEqualTo("/v1/messages");
         assertThat(request.apiKeyHeader()).isEqualTo(KEY);
         assertThat(request.versionHeader()).isEqualTo("2023-06-01");
+        // Cloudflare trước cổng chặn User-Agent mặc định "Java-http-client/..": phải gửi User-Agent kiểu trình duyệt
+        assertThat(request.userAgent()).isEqualTo(AnthropicGatewayClient.DEFAULT_USER_AGENT).startsWith("Mozilla/5.0");
         JsonNode body = request.body();
         assertThat(body.path("model").asText()).isEqualTo("gemini-4-carbon");
         assertThat(body.path("max_tokens").asInt()).isEqualTo(123);
