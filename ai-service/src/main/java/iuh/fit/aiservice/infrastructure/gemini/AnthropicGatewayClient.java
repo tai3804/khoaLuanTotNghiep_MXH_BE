@@ -77,6 +77,17 @@ public class AnthropicGatewayClient {
     @Value("${ai.llm.gateway.timeout-seconds:20}")
     private int timeoutSeconds;
 
+    /**
+     * Cổng nằm sau Cloudflare: gọi từ IP máy chủ đám mây (đã gặp trên AWS EC2, 18/12/2026) với User-Agent mặc định của
+     * thư viện/CLI như "Java-http-client/21" hay "curl/8" bị trả HTTP 403 "Just a moment..." (cf-mitigated=challenge) trước
+     * cả khi kiểm tra key; User-Agent kiểu trình duyệt thì qua (HTTP 200). Đổi bằng LLM_GATEWAY_USER_AGENT nếu luật đổi.
+     */
+    static final String DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+
+    @Value("${ai.llm.gateway.user-agent:}")
+    private String userAgent = "";
+
     private final ObjectMapper objectMapper;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -106,6 +117,10 @@ public class AnthropicGatewayClient {
 
     public String fastModel() {
         return fastModel.trim();
+    }
+
+    String userAgentHeader() {
+        return userAgent == null || userAgent.isBlank() ? DEFAULT_USER_AGENT : userAgent.trim();
     }
 
     /** Chấp nhận cả {@code https://host}, {@code https://host/} lẫn {@code https://host/v1/} (shop đưa cả hai dạng). */
@@ -173,6 +188,7 @@ public class AnthropicGatewayClient {
                     .uri(URI.create(endpoint()))
                     .header("x-api-key", apiKey.trim())
                     .header("anthropic-version", "2023-06-01")
+                    .header("User-Agent", userAgentHeader())
                     .header("content-type", "application/json")
                     .timeout(Duration.ofSeconds(timeoutSeconds))
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
