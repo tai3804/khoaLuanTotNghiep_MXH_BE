@@ -276,14 +276,15 @@ public class InterestMapService {
     }
 
     /**
-     * Mục "Bảng tin sẽ ưu tiên": {@link #RECOMMEND_LIMIT} bài đầu của bản chụp xếp hạng bảng tin "Tất cả" (cùng bản chụp mà
-     * trang chủ đang dùng, nên cùng thứ tự, điểm và lý do), bỏ bài của chính người dùng. Độ giống và mức cộng điểm nội dung chỉ
+     * Mục "Bảng tin sẽ ưu tiên": {@link #RECOMMEND_LIMIT} bài đầu của bản chụp xếp hạng bảng tin "Tất cả" chưa xem (cùng cách
+     * tính như lần tải trang 1 của trang chủ, nên cùng thứ tự, điểm và lý do), bỏ bài của chính người dùng. Độ giống và mức cộng điểm nội dung chỉ
      * để hiển thị, không dùng để xếp hạng lại.
      */
     private List<Recommendation> feedRecommendations(UUID userId, MapBasis basis, float[] profile) {
         RankedFeedSnapshot snap;
         try {
-            snap = feedRankingService.snapshot(userId, PostRelevanceScorer.Mode.RELEVANCE);
+            // Giống lần tải trang 1 của trang chủ: bỏ bài đã xem và tính lại, nên danh sách khớp với thứ người dùng thật sự thấy
+            snap = feedRankingService.snapshot(userId, PostRelevanceScorer.Mode.RELEVANCE, true, true);
         } catch (Exception e) {
             log.warn("Interest map: could not read ranked feed for {}: {}", userId, e.getMessage());
             return List.of();
