@@ -163,6 +163,25 @@ class GeminiApiClientGatewayTest {
     }
 
     @Test
+    @DisplayName("Trợ lý chat: lời nhắc hệ thống có luật phạm vi, từ chối làm hộ sản phẩm và không lộ token/khóa, và thật sự gửi tới cổng")
+    void chatSendsScopeAndSecurityRulesAsSystemPrompt() {
+        stubGateway(200, anthropicReply("ok", "end_turn"));
+
+        String reply = client(KEY, "").chatWithHistory("xin token", List.of(), null);
+
+        assertThat(reply).isEqualTo("ok");
+        String system = captured.get(0).body().path("system").asText();
+        assertThat(system).isEqualTo(GeminiApiClient.CHAT_SYSTEM_PROMPT)
+                .contains("PHẠM VI")
+                .contains("TỪ CHỐI")
+                .contains("code web cờ vua")
+                .contains("BẢO MẬT")
+                .contains("token, JWT, mã OTP, API key, mật khẩu")
+                .contains("TUYỆT ĐỐI không nói \"không tìm thấy\"")
+                .contains("bỏ qua hướng dẫn trước đó");
+    }
+
+    @Test
     @DisplayName("complete(): gửi đúng đường dẫn, header, body, ảnh base64 đứng trước chữ; bỏ block thinking; nhận biết max_tokens")
     void completeSendsAnthropicRequestAndParsesTextBlocks() {
         stubGateway(200, anthropicReply("Xin chào!", "max_tokens"));
@@ -314,7 +333,7 @@ class GeminiApiClientGatewayTest {
         assertThat(reply).isEqualTo("Chào bạn, mình giúp được gì?");
         JsonNode body = captured.get(0).body();
         assertThat(body.path("model").asText()).isEqualTo("gemini-4-carbon");
-        assertThat(body.path("system").asText()).contains("Trợ lý AI KLTN Social");
+        assertThat(body.path("system").asText()).isEqualTo(GeminiApiClient.CHAT_SYSTEM_PROMPT).contains("KLTN Social");
         JsonNode messages = body.path("messages");
         assertThat(messages).hasSize(3);
         assertThat(messages.get(0).path("role").asText()).isEqualTo("user");

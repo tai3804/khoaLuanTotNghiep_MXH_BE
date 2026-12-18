@@ -220,15 +220,31 @@ public class AiAssistantController {
         // RAG: truy xuất tài liệu hướng dẫn (theo vai trò của người hỏi) và bài viết liên quan (theo quyền xem của người hỏi)
         // rồi để mô hình sinh câu trả lời dựa trên tư liệu đó.
         // Không có câu trả lời dự phòng: nếu Gemini không trả lời được thì báo lỗi 400 rõ ràng cho giao diện.
-        RagContextBuilder.Augmented rag = ragAssistantService.prepare(message, KnowledgeSearchService.audiencesFor(currentRoles()));
+        RagContextBuilder.Augmented rag = ragAssistantService.prepare(
+                message, priorUserMessages(request.getHistory()), KnowledgeSearchService.audiencesFor(currentRoles()));
         String reply = geminiApiClient.chatWithHistory(rag.prompt(), request.getHistory(), null);
         if (reply == null || reply.isBlank()) {
             log.warn("Trợ lý AI không nhận được câu trả lời từ Gemini cho tin nhắn dài {} ký tự", message.length());
             throw new BusinessException(AiServiceErrorCode.AI_ASSISTANT_UNAVAILABLE);
         }
-        List<ChatSource> sources = rag.sources().stream().map(AiAssistantController::toChatSource).toList();
+        // Chỉ hiện những nguồn câu trả lời thật sự trích; mô hình bỏ qua tư liệu lạc đề thì không có "Nguồn tham khảo" nào
+        RagContextBuilder.CitedReply cited = RagContextBuilder.keepCited(reply.trim(), rag.sources());
+        List<ChatSource> sources = cited.sources().stream().map(AiAssistantController::toChatSource).toList();
 
-        return ResponseEntity.ok(ApiResponse.success(new ChatResponse(reply.trim(), sources), "Trả lời thành công"));
+        return ResponseEntity.ok(ApiResponse.success(new ChatResponse(cited.reply(), sources), "Trả lời thành công"));
+    }
+
+    /** Các tin của người dùng (bỏ tin của trợ lý) theo thứ tự cũ đến mới, dùng để hiểu câu hỏi nối tiếp khi truy xuất. */
+    private static List<String> priorUserMessages(List<ChatMessageItem> history) {
+        if (history == null) return List.of();
+        return history.stream()
+                .filter(h -> h != null && h.getText() != null && !h.getText().isBlank())
+                .filter(h -> {
+                    String sender = h.getSender() == null ? "user" : h.getSender();
+                    return !("ai".equalsIgnoreCase(sender) || "model".equalsIgnoreCase(sender) || "assistant".equalsIgnoreCase(sender));
+                })
+                .map(ChatMessageItem::getText)
+                .toList();
     }
 
     @PostMapping("/summarize-messages")

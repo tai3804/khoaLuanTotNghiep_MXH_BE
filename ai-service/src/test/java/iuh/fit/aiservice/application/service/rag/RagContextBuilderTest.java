@@ -155,4 +155,132 @@ class RagContextBuilderTest {
         assertTrue(reply.contains("[1] Bài về TOEIC"));
         assertEquals("base", RagContextBuilder.fallbackWithSources("base", List.of()));
     }
+
+    // ------------------------------------------------------------------------------------ câu hỏi nối tiếp
+
+    @Test
+    void shortFollowUpIsRetrievedTogetherWithThePreviousUserMessage() {
+        List<String> history = List.of("Có bài viết nào đang hot ko", "Bài viết hot ý");
+
+        // Lịch sử đã gồm cả câu hiện tại ở cuối: phải lấy tin trước đó, không phải chính nó
+        assertEquals("Có bài viết nào đang hot ko Bài viết hot ý", RagContextBuilder.retrievalQuery("Bài viết hot ý", history));
+        // Lịch sử chưa gồm câu hiện tại
+        assertEquals("Có bài viết nào đang hot ko Bài viết hot ý",
+                RagContextBuilder.retrievalQuery("Bài viết hot ý", List.of("Có bài viết nào đang hot ko")));
+    }
+
+    @Test
+    void selfContainedOrFirstQuestionsAreNotChanged() {
+        List<String> history = List.of("Có bài viết nào đang hot ko");
+
+        assertEquals("Có bài nào chia sẻ kinh nghiệm ôn thi TOEIC không",
+                RagContextBuilder.retrievalQuery("Có bài nào chia sẻ kinh nghiệm ôn thi TOEIC không", history));
+        assertEquals("Bài viết hot ý", RagContextBuilder.retrievalQuery("Bài viết hot ý", List.of()));
+        assertEquals("Bài viết hot ý", RagContextBuilder.retrievalQuery("Bài viết hot ý", List.of("Bài viết hot ý")));
+        assertEquals("Bài viết hot ý", RagContextBuilder.retrievalQuery("Bài viết hot ý", null));
+        assertEquals("", RagContextBuilder.retrievalQuery(null, history));
+    }
+
+    // -------------------------------------------------------------------------- chỉ giữ nguồn thật sự được trích
+
+    @Test
+    void keepCitedDropsSourcesTheReplyNeverUsed() {
+        List<Passage> sources = List.of(passage("Livestream Abc"), passage("Bài mẫu Writing"));
+
+        RagContextBuilder.CitedReply none = RagContextBuilder.keepCited("Mình chưa có dữ liệu về việc đó.", sources);
+        assertEquals("Mình chưa có dữ liệu về việc đó.", none.reply());
+        assertTrue(none.sources().isEmpty());
+    }
+
+    @Test
+    void keepCitedRenumbersSoTheUiNumbersMatch() {
+        Passage a = passage("A");
+        Passage b = passage("B");
+        Passage c = passage("C");
+
+        // Chỉ dùng [3] rồi [1]: nguồn giữ lại theo thứ tự xuất hiện, số trong câu trả lời viết lại cho khớp
+        RagContextBuilder.CitedReply cited = RagContextBuilder.keepCited("Ý một [3], ý hai [1]. Lại nhắc [3].", List.of(a, b, c));
+        assertEquals("Ý một [1], ý hai [2]. Lại nhắc [1].", cited.reply());
+        assertEquals(List.of(c, a), cited.sources());
+
+        // Dạng gộp [1, 2] và số ngoài phạm vi (không có nguồn [9]) được giữ nguyên
+        RagContextBuilder.CitedReply grouped = RagContextBuilder.keepCited("Theo [2, 3] và mảng a[9].", List.of(a, b, c));
+        assertEquals("Theo [1, 2] và mảng a[9].", grouped.reply());
+        assertEquals(List.of(b, c), grouped.sources());
+    }
+
+    @Test
+    void keepCitedHandlesNoSourcesOrNoReply() {
+        assertTrue(RagContextBuilder.keepCited("Xin chào [1]", List.of()).sources().isEmpty());
+        assertEquals("Xin chào [1]", RagContextBuilder.keepCited("Xin chào [1]", null).reply());
+        assertEquals(null, RagContextBuilder.keepCited(null, List.of(passage("A"))).reply());
+    }
+
+    @Test
+    void promptTellsTheModelToCiteOnlyWhatItUsesAndIgnoreOffTopicMaterial() {
+        Augmented withPosts = RagContextBuilder.augment("câu hỏi về bài viết", List.of(passage("Bài về TOEIC")));
+        assertTrue(withPosts.prompt().contains("Tư liệu lạc đề thì bỏ qua hoàn toàn"));
+
+        Augmented withDocs = RagContextBuilder.augment("cách rời nhóm", List.of(Passage.doc("k1", "Nhóm > Rời nhóm", "Bấm Rời nhóm.")));
+        assertTrue(withDocs.prompt().contains("Chỉ ghi số nguồn của tư liệu bạn thật sự dùng"));
+    }
+
+    @Test
+    void recognisesQuestionsAboutTrendingPosts() {
+        List<String> none = List.of();
+        assertTrue(RagContextBuilder.asksForTrendingPosts("Có bài viết nào đang hot ko", none));
+        assertTrue(RagContextBuilder.asksForTrendingPosts("Bài viết hot ý", none));
+        assertTrue(RagContextBuilder.asksForTrendingPosts("cho mình xem mấy bài nổi bật hôm nay", none));
+        assertTrue(RagContextBuilder.asksForTrendingPosts("Bài nào được nhiều like nhất", none));
+        assertTrue(RagContextBuilder.asksForTrendingPosts("what are the trending posts", none));
+    }
+
+    @Test
+    void trendingNeedsAPostNounSoOtherUsesOfHotAreIgnored() {
+        List<String> none = List.of();
+        assertFalse(RagContextBuilder.asksForTrendingPosts("hot reload trong React là gì", none));
+        assertFalse(RagContextBuilder.asksForTrendingPosts("photo hot girl", none));
+        assertFalse(RagContextBuilder.asksForTrendingPosts("Cách đổi mật khẩu", none));
+        assertFalse(RagContextBuilder.asksForTrendingPosts("bài tập về nhà môn toán", none));
+        assertFalse(RagContextBuilder.asksForTrendingPosts(null, none));
+        assertFalse(RagContextBuilder.asksForTrendingPosts("  ", none));
+    }
+
+    @Test
+    void shortFollowUpBorrowsThePostNounFromThePreviousUserMessageOnly() {
+        assertTrue(RagContextBuilder.asksForTrendingPosts("hot ý", List.of("có bài viết nào không")));
+        assertTrue(RagContextBuilder.asksForTrendingPosts("hot ý", List.of("có bài viết nào không", "hot ý")));
+        // tin trước không nhắc đến bài viết, hoặc không có tin trước: không đủ căn cứ
+        assertFalse(RagContextBuilder.asksForTrendingPosts("hot ý", List.of("cách đổi mật khẩu")));
+        assertFalse(RagContextBuilder.asksForTrendingPosts("hot ý", List.of()));
+        // câu dài tự đứng được thì không mượn ngữ cảnh: không có "bài" trong câu thì không phải hỏi bài hot
+        assertFalse(RagContextBuilder.asksForTrendingPosts(
+                "giải thích giúp mình chuyện hot reload của vite hoạt động ra sao nhé", List.of("có bài viết nào không")));
+    }
+
+    @Test
+    void trendingTextShowsOnlyTheNonZeroNumbers() {
+        assertEquals("(40 lượt thích, 5 bình luận, 2 lượt chia sẻ) Nội dung",
+                RagContextBuilder.trendingText("Nội dung", 40L, 5L, 2L));
+        assertEquals("(7 lượt thích) Nội dung", RagContextBuilder.trendingText("Nội dung", 7L, 0L, null));
+        assertEquals("Nội dung", RagContextBuilder.trendingText("Nội dung", null, 0L, null));
+        assertEquals("", RagContextBuilder.trendingText(null, null, null, null));
+    }
+
+    @Test
+    void trendingPromptLabelsTheBlockAndExplainsHowToPresentIt() {
+        Augmented a = RagContextBuilder.augment("Bài viết hot ý", List.of(passage("(40 lượt thích) Bài A"), passage("Bài B")), true);
+
+        assertTrue(a.prompt().contains("=== BÀI VIẾT NỔI BẬT ==="));
+        assertTrue(a.prompt().contains("=== HẾT BÀI VIẾT NỔI BẬT ==="));
+        assertTrue(a.prompt().contains("Người dùng đang hỏi về bài viết nổi bật"));
+        assertTrue(a.prompt().contains("[1] (40 lượt thích) Bài A"));
+        assertTrue(a.prompt().endsWith("Câu hỏi của người dùng: Bài viết hot ý"));
+        assertEquals(2, a.sources().size());
+
+        // Không phải câu hỏi bài hot: lời nhắc không đổi so với trước
+        Augmented plain = RagContextBuilder.augment("Bài viết hot ý", List.of(passage("Bài A")));
+        assertFalse(plain.prompt().contains("NỔI BẬT"));
+        assertTrue(plain.prompt().contains("=== TƯ LIỆU ==="));
+    }
 }

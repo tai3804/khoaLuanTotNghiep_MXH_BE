@@ -10,4 +10,7 @@ public class PostResponse {
     private String content;
     private String status;
     private Double relevanceScore;
+    private Long likeCount;
+    private Long commentCount;
+    private Long shareCount;
 }
