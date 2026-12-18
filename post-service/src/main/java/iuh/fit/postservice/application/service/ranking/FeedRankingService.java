@@ -86,27 +86,8 @@ public class FeedRankingService {
     RankedFeedSnapshot compute(UUID viewerId, Mode mode, boolean unseenOnly) {
         LocalDateTime now = LocalDateTime.now();
 
-        // 1. Ứng viên: bắt đầu với cửa sổ thời gian hẹp, nới dần nếu có quá ít bài (hệ thống mới / ít người dùng)
-        int[] windowsDays = mode == Mode.TRENDING ? new int[]{3, 14, 60} : new int[]{14, 60, 365};
-        List<Post> candidates = List.of();
-        for (int days : windowsDays) {
-            candidates = postRepository.findRankingCandidates(now.minusDays(days), PageRequest.of(0, CANDIDATE_LIMIT));
-            if (candidates.size() >= MIN_CANDIDATES) break;
-        }
-
-        // 2. Quyền xem
-        Set<UUID> visibleIds = postVisibilityService.visiblePostIds(candidates, viewerId, true);
-        List<Post> visible = candidates.stream().filter(p -> visibleIds.contains(p.getId())).toList();
-
-        // 2b. Bài đã xem rồi thì không đưa lại (kể cả bài của chính mình)
-        if (unseenOnly && !visible.isEmpty()) {
-            Set<UUID> seen = postSeenService.seenAmong(viewerId, visible.stream().map(Post::getId).toList());
-            if (!seen.isEmpty()) {
-                visible = visible.stream()
-                        .filter(p -> !seen.contains(p.getId()))
-                        .toList();
-            }
-        }
+        // 1-2. Ứng viên đã qua quyền xem (và bỏ bài đã xem nếu unseenOnly)
+        List<Post> visible = selectCandidates(viewerId, mode, unseenOnly, now);
         if (visible.isEmpty()) return new RankedFeedSnapshot();
 
         // 3. Dữ liệu chấm điểm
@@ -189,9 +170,37 @@ public class FeedRankingService {
             snapshot.getScores().add(Math.round(it.score() * 1000.0) / 1000.0);
             snapshot.getReasons().add(it.reason());
         }
-        log.debug("Ranked feed for {} ({}): {} candidates, {} visible, {} ranked",
-                viewerId, mode, candidates.size(), visible.size(), ranked.size());
+        log.debug("Ranked feed for {} ({}, unseenOnly={}): {} usable candidates, {} ranked",
+                viewerId, mode, unseenOnly, visible.size(), ranked.size());
         return snapshot;
+    }
+
+    /**
+     * Bài ứng viên để xếp hạng: bắt đầu với cửa sổ thời gian hẹp (bài mới), nới dần cho tới khi có đủ {@value #MIN_CANDIDATES}
+     * bài <b>còn dùng được</b>, tức là đã qua quyền xem và (khi unseenOnly) chưa xem. Đếm sau khi lọc là điểm mấu chốt: nếu đếm
+     * bài thô thì người đã xem hết bài trong 14 ngày gần đây chỉ còn vài bài, dù vẫn còn nhiều bài chưa xem (của người lạ lẫn
+     * bạn bè) cũ hơn nằm ngoài cửa sổ; bảng tin "Tất cả" cạn sớm và trông như chỉ còn bài của bạn bè.
+     */
+    List<Post> selectCandidates(UUID viewerId, Mode mode, boolean unseenOnly, LocalDateTime now) {
+        int[] windowsDays = mode == Mode.TRENDING ? new int[]{3, 14, 60} : new int[]{14, 60, 365};
+        List<Post> visible = List.of();
+        for (int days : windowsDays) {
+            List<Post> candidates = postRepository.findRankingCandidates(now.minusDays(days), PageRequest.of(0, CANDIDATE_LIMIT));
+
+            // Quyền xem
+            Set<UUID> visibleIds = postVisibilityService.visiblePostIds(candidates, viewerId, true);
+            visible = candidates.stream().filter(p -> visibleIds.contains(p.getId())).toList();
+
+            // Bài đã xem rồi thì không đưa lại (kể cả bài của chính mình)
+            if (unseenOnly && !visible.isEmpty()) {
+                Set<UUID> seen = postSeenService.seenAmong(viewerId, visible.stream().map(Post::getId).toList());
+                if (!seen.isEmpty()) {
+                    visible = visible.stream().filter(p -> !seen.contains(p.getId())).toList();
+                }
+            }
+            if (visible.size() >= MIN_CANDIDATES) break;
+        }
+        return visible;
     }
 
     /**
