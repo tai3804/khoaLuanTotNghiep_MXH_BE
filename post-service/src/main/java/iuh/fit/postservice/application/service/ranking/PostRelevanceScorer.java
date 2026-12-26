@@ -112,29 +112,38 @@ public final class PostRelevanceScorer {
     }
 
     public static double freshness(double ageHours) {
-        return Math.pow(0.5, Math.max(0, ageHours) / FRESHNESS_HALF_LIFE_HOURS);
+        return freshness(ageHours, FRESHNESS_HALF_LIFE_HOURS);
+    }
+
+    static double freshness(double ageHours, double halfLifeHours) {
+        return Math.pow(0.5, Math.max(0, ageHours) / halfLifeHours);
     }
 
     public static Scored score(Mode mode, Signals s) {
-        return mode == Mode.TRENDING ? trending(s) : relevance(s);
+        return score(mode, s, FeedWeights.DEFAULT);
     }
 
-    private static Scored relevance(Signals s) {
+    /** Như {@link #score(Mode, Signals)} nhưng với bộ tham số tuỳ chọn (chỉ dùng cho thí nghiệm offline). */
+    public static Scored score(Mode mode, Signals s, FeedWeights w) {
+        return mode == Mode.TRENDING ? trending(s) : relevance(s, w);
+    }
+
+    private static Scored relevance(Signals s, FeedWeights w) {
         double affinity = 0;
         String reason = "recent";
         double strongest = 0;
 
-        if (s.fromFriend()) { affinity += FRIEND; if (FRIEND > strongest) { strongest = FRIEND; reason = "friend"; } }
-        else if (s.fromFollowing()) { affinity += FOLLOWING; if (FOLLOWING > strongest) { strongest = FOLLOWING; reason = "following"; } }
+        if (s.fromFriend()) { affinity += w.friend(); if (w.friend() > strongest) { strongest = w.friend(); reason = "friend"; } }
+        else if (s.fromFollowing()) { affinity += w.following(); if (w.following() > strongest) { strongest = w.following(); reason = "following"; } }
         else if (s.own()) {
             affinity += OWN + (s.ageHours() < OWN_FRESH_HOURS ? OWN_FRESH_BONUS : 0.0);
             reason = "own";
             strongest = OWN;
         }
 
-        if (s.fromMemberGroup()) { affinity += MEMBER_GROUP; if (MEMBER_GROUP > strongest) { strongest = MEMBER_GROUP; reason = "group"; } }
+        if (s.fromMemberGroup()) { affinity += w.memberGroup(); if (w.memberGroup() > strongest) { strongest = w.memberGroup(); reason = "group"; } }
 
-        double interaction = Math.min(INTERACTION_CAP, 1.2 * Math.log(1.0 + Math.max(0, s.interactionsWithAuthor30d())));
+        double interaction = Math.min(w.interactionCap(), w.interactionCoef() * Math.log(1.0 + Math.max(0, s.interactionsWithAuthor30d())));
         affinity += interaction;
         if (interaction > strongest) { strongest = interaction; reason = "interacted"; }
 
@@ -151,7 +160,7 @@ public final class PostRelevanceScorer {
 
         // Lọc cộng tác theo bài viết (Item-based CF): người có thói quen tương tác giống mình cũng quan tâm bài này
         if (s.cfScore() > 0) {
-            double cfBoost = CF_WEIGHT * Math.min(1.0, s.cfScore());
+            double cfBoost = w.cfWeight() * Math.min(1.0, s.cfScore());
             affinity += cfBoost;
             if (s.cfScore() >= CF_REASON_MIN && cfBoost > strongest) {
                 strongest = cfBoost;
@@ -161,7 +170,7 @@ public final class PostRelevanceScorer {
 
         // Đề xuất theo nội dung: bài giống các bài người xem từng quan tâm (hồ sơ sở thích dựng từ lịch sử tương tác)
         if (s.contentBoost() > 0) {
-            double contentPoints = CONTENT_WEIGHT * Math.min(1.0, s.contentBoost());
+            double contentPoints = w.contentWeight() * Math.min(1.0, s.contentBoost());
             affinity += contentPoints;
             if (s.contentBoost() >= CONTENT_REASON_MIN && contentPoints > strongest) {
                 strongest = contentPoints;
@@ -172,9 +181,9 @@ public final class PostRelevanceScorer {
         double engagement = engagement(s.likes(), s.comments(), s.shares());
         if (affinity < 1.0 && engagement >= 2.0) reason = "popular";
 
-        double quality = 1.0 + (s.hasMedia() ? 0.15 : 0.0) + (s.contentLength() > 200 ? 0.10 : 0.0);
-        double base = affinity + 0.6 * engagement + 0.4;
-        double score = base * (0.2 + 0.8 * freshness(s.ageHours())) * quality;
+        double quality = 1.0 + (s.hasMedia() ? w.mediaBonus() : 0.0) + (s.contentLength() > 200 ? w.longTextBonus() : 0.0);
+        double base = affinity + w.engagementCoef() * engagement + w.baseConstant();
+        double score = base * (w.freshnessFloor() + (1.0 - w.freshnessFloor()) * freshness(s.ageHours(), w.halfLifeHours())) * quality;
         if (s.pinned()) score *= 1.1;
         return new Scored(score, reason);
     }
@@ -195,6 +204,10 @@ public final class PostRelevanceScorer {
      * đăng dồn dập chiếm cả bảng tin.
      */
     public static List<Item> diversify(List<Item> items, int limit) {
+        return diversify(items, limit, AUTHOR_REPEAT_PENALTY);
+    }
+
+    static List<Item> diversify(List<Item> items, int limit, double authorRepeatPenalty) {
         List<Item> pool = new ArrayList<>(items);
         List<Item> picked = new ArrayList<>(Math.min(limit, pool.size()));
         Map<UUID, Integer> perAuthor = new HashMap<>();
@@ -207,7 +220,7 @@ public final class PostRelevanceScorer {
 
             for (int i = 0; i < pool.size(); i++) {
                 Item it = pool.get(i);
-                double adjusted = it.score() * Math.pow(AUTHOR_REPEAT_PENALTY, perAuthor.getOrDefault(it.authorId(), 0));
+                double adjusted = it.score() * Math.pow(authorRepeatPenalty, perAuthor.getOrDefault(it.authorId(), 0));
                 if (it.authorId() != null && it.authorId().equals(last1) && it.authorId().equals(last2)) {
                     adjusted *= CONSECUTIVE_PENALTY;
                 }
