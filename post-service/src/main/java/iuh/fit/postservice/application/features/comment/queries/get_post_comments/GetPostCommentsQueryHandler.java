@@ -6,6 +6,7 @@ import iuh.fit.commonframework.infrastructure.security.JwtUtil;
 import iuh.fit.postservice.application.exception.PostServiceErrorCode;
 import iuh.fit.postservice.application.features.comment.commands.create_comment.CreateCommentResult;
 import iuh.fit.postservice.application.mapper.CommentFeatureMapper;
+import iuh.fit.postservice.application.service.CommentReactionService;
 import iuh.fit.postservice.application.service.PostVisibilityService;
 import iuh.fit.postservice.domain.entities.Comment;
 import iuh.fit.postservice.domain.entities.Post;
@@ -35,6 +36,7 @@ public class GetPostCommentsQueryHandler {
     PostVisibilityService postVisibilityService;
     JwtUtil jwtUtil;
     CommentFeatureMapper commentFeatureMapper;
+    CommentReactionService commentReactionService;
 
     @Transactional(readOnly = true)
     public PagedResponse<CreateCommentResult> handle(GetPostCommentsQuery query) {
@@ -73,10 +75,18 @@ public class GetPostCommentsQueryHandler {
                 .filter(c -> c.getAuthorId() != null)
                 .collect(java.util.stream.Collectors.groupingBy(Comment::getAuthorId, java.util.stream.Collectors.counting()));
 
+        java.util.Map<java.util.UUID, CommentReactionService.Summary> reactions = commentReactionService.summaries(
+                commentsPage.getContent().stream().map(Comment::getId).toList(), query.getViewerId());
+
         List<CreateCommentResult> content = commentsPage.getContent().stream()
                 .map(comment -> {
                     CreateCommentResult res = commentFeatureMapper.toCreateResult(comment);
                     if (res != null) {
+                        CommentReactionService.Summary summary = reactions.get(comment.getId());
+                        if (summary != null) {
+                            res.setReactionsCount(summary.counts());
+                            res.setCurrentUserReaction(summary.myReaction());
+                        }
                         boolean topFan = (comment.getLikeCount() >= 2) || (authorCounts.getOrDefault(comment.getAuthorId(), 0L) >= 2);
                         res.setTopFan(topFan);
                     }

@@ -13,6 +13,8 @@ import iuh.fit.postservice.application.features.story.commands.create_story.Crea
 import iuh.fit.postservice.application.features.story.commands.create_story.CreateStoryHandler;
 import iuh.fit.postservice.application.features.story.commands.delete_story.DeleteStoryCommand;
 import iuh.fit.postservice.application.features.story.commands.delete_story.DeleteStoryHandler;
+import iuh.fit.postservice.application.features.story.commands.react_story.ReactStoryHandler;
+import iuh.fit.postservice.presentation.dto.request.ReactionEmojiRequest;
 import iuh.fit.postservice.application.features.story.commands.view_story.ViewStoryCommand;
 import iuh.fit.postservice.application.features.story.commands.view_story.ViewStoryHandler;
 import iuh.fit.postservice.application.features.story.queries.get_active_stories.GetActiveStoriesHandler;
@@ -38,7 +40,9 @@ import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -55,6 +59,7 @@ public class StoryController {
     ViewStoryHandler viewStoryHandler;
     GetStoryViewersHandler getStoryViewersHandler;
     DeleteStoryHandler deleteStoryHandler;
+    ReactStoryHandler reactStoryHandler;
     StoryPresentationMapper storyPresentationMapper;
     JwtUtil jwtUtil;
 
@@ -104,6 +109,26 @@ public class StoryController {
                 .build();
         long viewsCount = viewStoryHandler.handle(command);
         return ResponseEntity.ok(ApiResponse.success(viewsCount, "Story view recorded"));
+    }
+
+    @PostMapping("/{storyId}/reactions")
+    @Operation(summary = "Toggle story reaction", description = "Adds, changes or removes the current user's emoji reaction on a story")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> toggleStoryReaction(
+            @PathVariable("storyId") UUID storyId,
+            @Valid @RequestBody ReactionEmojiRequest request) {
+        String mine = reactStoryHandler.toggle(storyId, getCurrentUserId(), request.getEmoji());
+        Map<String, Object> body = new HashMap<>();
+        body.put("currentUserReaction", mine);
+        return ResponseEntity.ok(ApiResponse.success(body, "Story reaction updated"));
+    }
+
+    @GetMapping("/{storyId}/reactions")
+    @Operation(summary = "Get story reactions", description = "Story owner gets every reaction; other users only get their own")
+    public ResponseEntity<ApiResponse<List<Map<String, String>>>> getStoryReactions(@PathVariable("storyId") UUID storyId) {
+        List<Map<String, String>> list = reactStoryHandler.list(storyId, getCurrentUserId()).stream()
+                .map(r -> Map.of("userId", r.getUserId().toString(), "emoji", r.getEmoji()))
+                .toList();
+        return ResponseEntity.ok(ApiResponse.success(list, "Story reactions retrieved successfully"));
     }
 
     @GetMapping("/{storyId}/viewers")

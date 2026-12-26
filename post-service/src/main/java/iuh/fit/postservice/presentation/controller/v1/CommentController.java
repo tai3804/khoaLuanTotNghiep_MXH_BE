@@ -30,6 +30,9 @@ import iuh.fit.postservice.presentation.dto.request.CreateCommentRequest;
 import iuh.fit.postservice.presentation.dto.request.UpdateCommentRequest;
 import iuh.fit.postservice.presentation.dto.response.CommentResponse;
 import iuh.fit.postservice.presentation.mapper.CommentPresentationMapper;
+import iuh.fit.postservice.application.service.CommentReactionService;
+import iuh.fit.postservice.presentation.dto.request.ReactionEmojiRequest;
+import iuh.fit.postservice.presentation.dto.response.CommentReactionResponse;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +61,7 @@ public class CommentController {
     GetPostCommentsQueryHandler getPostCommentsQueryHandler;
     GetAllCommentsQueryHandler getAllCommentsQueryHandler;
     CommentPresentationMapper commentPresentationMapper;
+    CommentReactionService commentReactionService;
     JwtUtil jwtUtil;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -101,6 +105,17 @@ public class CommentController {
                 .build();
         deleteCommentCommandHandler.handle(command);
         return ResponseEntity.ok(ApiResponse.success(null, MessageConstants.COMMENT_DELETED_SUCCESSFULLY));
+    }
+
+    @PostMapping("/{commentId}/reactions")
+    @Operation(summary = "Toggle comment reaction", description = "Adds, changes or removes the current user's emoji reaction on a comment")
+    public ResponseEntity<ApiResponse<CommentReactionResponse>> toggleReaction(
+            @PathVariable("postId") UUID postId,
+            @PathVariable("commentId") UUID commentId,
+            @Valid @org.springframework.web.bind.annotation.RequestBody ReactionEmojiRequest request) {
+        CommentReactionService.Summary summary = commentReactionService.toggle(postId, commentId, getCurrentUserId(), request.getEmoji());
+        return ResponseEntity.ok(ApiResponse.success(
+                new CommentReactionResponse(summary.counts(), summary.myReaction()), "Reaction updated"));
     }
 
     @PutMapping("/{commentId}")

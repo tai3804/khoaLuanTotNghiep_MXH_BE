@@ -4,6 +4,7 @@ import lombok.*;
 import lombok.experimental.FieldDefaults;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,5 +25,9 @@ public class CommentResponse {
     long replyCount;
     Set<UUID> taggedUserIds;
     boolean isTopFan;
+    /** Số lượt thả theo từng emoji */
+    Map<String, Long> reactionsCount;
+    /** Emoji của người đang xem (nếu có) */
+    String currentUserReaction;
     LocalDateTime createdAt;
 }
