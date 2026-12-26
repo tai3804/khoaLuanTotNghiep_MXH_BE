@@ -1,5 +1,6 @@
 package iuh.fit.authservice.presentation.controller.auth.v1;
 
+import iuh.fit.commonframework.infrastructure.security.ClientIpResolver;
 import iuh.fit.authservice.presentation.controller.auth.RefreshTokenCookies;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import iuh.fit.authservice.application.exception.AuthErrorCode;
@@ -148,6 +149,7 @@ public class MfaController {
             command.setDeviceName(httpRequest.getHeader("User-Agent"));
         }
         command.setIpAddress(extractClientIp(httpRequest));
+        DeviceMetadataReader.apply(DeviceMetadataReader.read(httpRequest), command);
 
         MfaVerifyResult result = mfaVerifyCommandHandler.handle(command);
         LoginUserResponse response = mfaPresentationMapper.toLoginUserResponse(result);
@@ -165,10 +167,6 @@ public class MfaController {
     }
 
     private String extractClientIp(HttpServletRequest request) {
-        String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isBlank()) {
-            return xf.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return ClientIpResolver.resolve(request);
     }
 }

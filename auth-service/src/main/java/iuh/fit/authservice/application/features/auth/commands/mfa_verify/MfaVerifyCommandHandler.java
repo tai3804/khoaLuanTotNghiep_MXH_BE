@@ -139,6 +139,15 @@ public class MfaVerifyCommandHandler {
         if (command.getIpAddress() != null && !command.getIpAddress().isBlank()) {
             device.setIpAddress(command.getIpAddress());
         }
+        device.setDeviceModel(command.getDeviceModel());
+        device.setOsName(command.getOsName());
+        device.setOsVersion(command.getOsVersion());
+        device.setScreenResolution(command.getScreenResolution());
+        device.setUserAgent(command.getUserAgent());
+        device.setCountry(command.getCountry());
+        log.info("[LOGIN-AUDIT] method=MFA userId={} deviceId={} ip={} country={} model={} os={} {} ua={}",
+                user.getId(), device.getId(), command.getIpAddress(), command.getCountry(), command.getDeviceModel(),
+                command.getOsName(), command.getOsVersion(), command.getUserAgent());
         // Lưu thiết bị trước để có mã, rồi mới phát token mang claim deviceId (thu hồi theo thiết bị)
         device = deviceRepository.save(device);
 

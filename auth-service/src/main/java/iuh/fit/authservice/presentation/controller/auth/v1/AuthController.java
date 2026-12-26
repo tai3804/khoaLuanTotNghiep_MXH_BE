@@ -1,5 +1,6 @@
 package iuh.fit.authservice.presentation.controller.auth.v1;
 
+import iuh.fit.commonframework.infrastructure.security.ClientIpResolver;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 import iuh.fit.commonframework.infrastructure.config.SystemConfigReader;
@@ -199,9 +200,9 @@ public class AuthController {
         if (command.getDeviceName() == null || command.getDeviceName().isBlank()) {
             command.setDeviceName(httpRequest.getHeader("User-Agent"));
         }
-        if (command.getIpAddress() == null || command.getIpAddress().isBlank()) {
-            command.setIpAddress(extractClientIp(httpRequest));
-        }
+        // Luôn dùng IP do gateway xác định; IP client tự gửi trong body không đáng tin để truy vết
+        command.setIpAddress(extractClientIp(httpRequest));
+        DeviceMetadataReader.apply(DeviceMetadataReader.read(httpRequest), command);
 
         LoginUserResult result = loginUserCommandHandler.handle(command);
         LoginUserResponse response = authPresentationMapper.toResponse(result);
@@ -321,10 +322,6 @@ public class AuthController {
     }
 
     private String extractClientIp(HttpServletRequest request) {
-        String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isBlank()) {
-            return xf.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return ClientIpResolver.resolve(request);
     }
 }

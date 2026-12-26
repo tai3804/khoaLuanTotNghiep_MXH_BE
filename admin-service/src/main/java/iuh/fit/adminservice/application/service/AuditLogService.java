@@ -2,6 +2,7 @@ package iuh.fit.adminservice.application.service;
 
 import iuh.fit.adminservice.domain.entities.AuditLog;
 import iuh.fit.adminservice.domain.repository.SettingsRepository;
+import iuh.fit.commonframework.infrastructure.security.ClientIpResolver;
 import iuh.fit.commonframework.infrastructure.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,7 +34,7 @@ public class AuditLogService {
                     .targetType(targetType)
                     .targetId(targetId)
                     .details(details)
-                    .ipAddress("127.0.0.1")
+                    .ipAddress(ClientIpResolver.current())
                     .createdAt(LocalDateTime.now())
                     .build();
 

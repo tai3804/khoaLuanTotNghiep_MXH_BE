@@ -14,4 +14,10 @@ public class MfaVerifyCommand {
     String deviceFingerprint;
     String deviceName;
     String ipAddress;
+    String deviceModel;
+    String osName;
+    String osVersion;
+    String screenResolution;
+    String userAgent;
+    String country;
 }

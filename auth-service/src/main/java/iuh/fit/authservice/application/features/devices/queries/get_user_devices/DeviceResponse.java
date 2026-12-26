@@ -18,6 +18,11 @@ public class DeviceResponse {
     String deviceFingerprint;
     String ipAddress;
     String location;
+    String deviceModel;
+    String osName;
+    String osVersion;
+    String screenResolution;
+    String country;
     LocalDateTime lastActiveAt;
     DeviceStatus status;
     LocalDateTime createdAt;

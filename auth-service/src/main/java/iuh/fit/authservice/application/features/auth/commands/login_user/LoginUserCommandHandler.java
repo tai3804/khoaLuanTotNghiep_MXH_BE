@@ -80,7 +80,11 @@ public class LoginUserCommandHandler {
 
         User user = userRepository.findByEmail(rawIdentifier)
                 .or(() -> userRepository.findByEmail(normalizedEmail))
-                .orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
+                .orElseThrow(() -> {
+                    log.warn("[LOGIN-AUDIT] result=FAIL reason=UNKNOWN_ACCOUNT identifier={} ip={} country={} ua={}",
+                            normalizedEmail, command.getIpAddress(), command.getCountry(), command.getUserAgent());
+                    return new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+                });
 
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new BusinessException(AuthErrorCode.ACCOUNT_BANNED);
@@ -92,6 +96,9 @@ public class LoginUserCommandHandler {
 
         // 2. Xác thực mật khẩu
         if (!passwordEncoder.matches(command.getPassword(), user.getPassword())) {
+            log.warn("[LOGIN-AUDIT] result=FAIL reason=BAD_PASSWORD userId={} ip={} country={} model={} os={} {} ua={}",
+                    user.getId(), command.getIpAddress(), command.getCountry(), command.getDeviceModel(),
+                    command.getOsName(), command.getOsVersion(), command.getUserAgent());
             try {
                 Long attempts = redisCacheService.increment(failedKey, 1);
                 if (attempts != null && attempts == 1) {
@@ -137,6 +144,9 @@ public class LoginUserCommandHandler {
         // Lưu thiết bị trước để có mã, rồi mới phát token mang claim deviceId (thu hồi theo thiết bị)
         loginUserMapper.updateDevice(command, null, device);
         device = deviceRepository.save(device);
+        log.info("[LOGIN-AUDIT] result=OK userId={} deviceId={} ip={} country={} model={} os={} {} screen={} ua={}",
+                user.getId(), device.getId(), command.getIpAddress(), command.getCountry(), command.getDeviceModel(),
+                command.getOsName(), command.getOsVersion(), command.getScreenResolution(), command.getUserAgent());
 
         String accessToken = tokenProvider.generateAccessToken(user, device.getId());
         String refreshToken = tokenProvider.generateRefreshToken(user, device.getId());

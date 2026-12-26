@@ -39,7 +39,7 @@ public class GetAuditLogsQuery {
                             .targetType(l.getTargetType() != null ? l.getTargetType() : "SYSTEM")
                             .targetId(l.getTargetId())
                             .details(l.getDetails())
-                            .ipAddress(l.getIpAddress() != null ? l.getIpAddress() : "127.0.0.1")
+                            .ipAddress(l.getIpAddress() != null ? l.getIpAddress() : "—")
                             .createdAt(l.getCreatedAt())
                             .build());
                 }
@@ -67,7 +67,7 @@ public class GetAuditLogsQuery {
                         .targetType(m.getTargetType() != null ? m.getTargetType().name() : "POST")
                         .targetId(m.getTargetId() != null ? m.getTargetId().toString() : "")
                         .details(details.isEmpty() ? "Kiểm duyệt nội dung" : details)
-                        .ipAddress("127.0.0.1")
+                        .ipAddress("—")
                         .createdAt(m.getCreatedAt())
                         .build());
             }

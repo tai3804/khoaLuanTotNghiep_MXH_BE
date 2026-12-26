@@ -20,6 +20,12 @@ public class Device {
     String deviceName;
     String ipAddress;
     String location;
+    String deviceModel;
+    String osName;
+    String osVersion;
+    String screenResolution;
+    String userAgent;
+    String country;
     LocalDateTime lastActiveAt;
     DeviceStatus status;
     String refreshTokenHash;

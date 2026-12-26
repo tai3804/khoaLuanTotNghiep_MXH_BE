@@ -46,6 +46,27 @@ public class DeviceDbModel extends BaseEntity {
     @Column(length = 150)
     String location;
 
+    /** Mẫu máy do thiết bị tự khai (hãng + model); chỉ để tham khảo khi truy vết, không phải bằng chứng. */
+    @Column(name = "device_model", length = 120)
+    String deviceModel;
+
+    @Column(name = "os_name", length = 50)
+    String osName;
+
+    @Column(name = "os_version", length = 50)
+    String osVersion;
+
+    @Column(name = "screen_resolution", length = 40)
+    String screenResolution;
+
+    /** User-Agent gốc máy chủ nhận được ở lần đăng nhập gần nhất. */
+    @Column(name = "user_agent", length = 500)
+    String userAgent;
+
+    /** Mã quốc gia (ISO) do Cloudflare xác định theo IP. */
+    @Column(name = "country", length = 10)
+    String country;
+
     @Column(name = "last_active_at")
     LocalDateTime lastActiveAt;
 

@@ -12,4 +12,10 @@ public class LoginUserCommand {
     String deviceFingerprint;
     String deviceName;
     String ipAddress;
+    String deviceModel;
+    String osName;
+    String osVersion;
+    String screenResolution;
+    String userAgent;
+    String country;
 }
